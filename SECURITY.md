@@ -316,3 +316,20 @@ do not trigger desktop input, screen capture or an extra remote request.
 The existing live providers still receive their normal audio and images.
 Shorter pauses can split a sentence before a correction. Stop immediately
 if the recognized request is wrong. Approvals and focus checks still apply.
+
+### F02 local build
+
+Fast screen comparison keeps pixels in renderer memory during sharing.
+The first image and occasional refreshes can still contain the whole display.
+This is a bandwidth optimization, not a privacy mask. Stop releases the
+capture. With --omni-local, start listening manually. Use a trusted server
+on 127.0.0.1 or [::1]. A local proxy can still forward requests elsewhere.
+The custom server receives raw microphone clips and the current screen,
+plus up to three earlier changed thumbnails from the last four seconds.
+With --omni-preview, media can leave the app while speaking before the final
+request, including partial speech that may be corrected. Preview replies
+never run tools. With --system-audio on Windows, loopback includes other
+apps, not just one window. Playback PCM is separate from the mic, buffered
+up to four seconds, and included only in read-only audio requests. System
+audio never starts a turn. Do not share private calls. Stop before switching
+sensitive windows. A recording uses only the video track.

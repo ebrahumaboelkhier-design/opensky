@@ -131,7 +131,9 @@ function refresh() {
   $("gear").hidden = !idle || !!prefs?.wayland;
   const open = !$("settings").hidden;
   $("gear").replaceChildren(draw(open ? "close" : "gear"));
-  $("gear").title = tr(open ? "Close" : "Settings");
+  $("gear").title =
+    tr(open ? "Close" : "Settings") +
+    (open ? "" : " · Right-click for Thinking");
   $("gear").setAttribute("aria-label", $("gear").title);
   $("carry").hidden = mode !== "paused";
   $("mark").hidden = !["working", "done"].includes(mode);
@@ -360,6 +362,10 @@ input.oninput = () => {
   refresh();
   if (!lesson && !prefs?.wayland && input.value.length === 1) sky.send("warm");
 };
+$("gear").oncontextmenu = (event) => {
+  event.preventDefault();
+  sky.send("effort-menu");
+};
 $("gear").onfocus = () => {
   over = true;
   refresh();
@@ -368,7 +374,12 @@ $("gear").onblur = () => {
   over = panel.matches(":hover");
   refresh();
 };
+let motion, fastSession, loopback;
 function releaseDisplay() {
+  motion?.close();
+  motion = null;
+  loopback?.disconnect();
+  loopback = null;
   displayVersion++;
   lastSample = null;
   pendingFrame?.finish();
@@ -382,6 +393,7 @@ function releaseDisplay() {
 }
 function reset() {
   version++;
+  fastSession = null;
   releaseDisplay();
   clearTimeout(audioTimer);
   context?.close();
@@ -396,6 +408,8 @@ async function startVoice(automatic, trialId) {
   const v = version;
   const session = await sky.invoke("voice", automatic, trialId);
   if (v !== version || !session) return;
+  fastSession = session.motion ? session : null;
+  if (fastSession && display) releaseDisplay();
   voice = true;
   show("listening");
   const mic = await navigator.mediaDevices.getUserMedia({
@@ -454,7 +468,11 @@ async function startVoice(automatic, trialId) {
       // Cancelling one screen request leaves the microphone running. So does a
       // refusal by Windows. A request that needs the screen asks again, and
       // then says what's wrong or gets a single picture.
-      if (error !== screenCancelled && error.message !== refused) throw error;
+      if (
+        session.system ||
+        (error !== screenCancelled && error.message !== refused)
+      )
+        throw error;
     }
   }
 }
@@ -595,7 +613,7 @@ function capture() {
     // Chromium keeps to a frame rate by dropping frames, even the last one
     // before the screen goes still. Then every picture is an old one.
     const s = await navigator.mediaDevices
-      .getDisplayMedia({ video: true, audio: false })
+      .getDisplayMedia({ video: true, audio: !!fastSession?.system })
       .catch((cause) => {
         // The source can fail even when Windows already allows sharing.
         throw Error(
@@ -616,6 +634,26 @@ function capture() {
     video.srcObject = s;
     await video.play();
     if (v !== displayVersion) throw screenCancelled;
+    if (fastSession) {
+      const tracker = (motion = new MotionStream(video, fastSession.omni));
+      tracker.start();
+      if (fastSession.system) {
+        const sound = s.getAudioTracks()[0];
+        if (!sound || !context)
+          throw Error(
+            "System audio unavailable. Restart without --system-audio.",
+          );
+        sound.onended = () => {
+          if (s === display) sky.send("stop");
+        };
+        loopback = new AudioWorkletNode(context, "pcm");
+        loopback.port.onmessage = ({ data }) => tracker.push(data, Date.now());
+        context
+          .createMediaStreamSource(new MediaStream([sound]))
+          .connect(loopback)
+          .connect(context.destination);
+      }
+    }
     opening = null;
   })().catch((error) => {
     if (v !== displayVersion) throw screenCancelled;
@@ -688,6 +726,18 @@ function waitForMonitor(track) {
   return wait;
 }
 async function media(kind, arg, fresh = false, windowOnly = false) {
+  if (kind === "preview") {
+    const track = display?.getVideoTracks()[0];
+    if (
+      !voice ||
+      !fastSession?.omni ||
+      !track ||
+      track.muted ||
+      track.readyState !== "live"
+    )
+      return null;
+    return motion?.peek(arg) ?? null;
+  }
   if (fresh) {
     // Bind every GNOME recording to a new verified source. Leave the voice
     // session and any newer recording alone on failure or cancellation.
@@ -743,7 +793,9 @@ async function media(kind, arg, fresh = false, windowOnly = false) {
   if (kind === "record") {
     const parts = [];
     const blob = await new Promise((resolve, reject) => {
-      recorder = new MediaRecorder(display, { mimeType: "video/webm" });
+      recorder = new MediaRecorder(new MediaStream(display.getVideoTracks()), {
+        mimeType: "video/webm",
+      });
       const current = recorder;
       current.ondataavailable = (e) => parts.push(e.data);
       current.onerror = () => reject(Error("Recording failed"));
@@ -757,6 +809,13 @@ async function media(kind, arg, fresh = false, windowOnly = false) {
   }
   const { videoWidth: w, videoHeight: h } = video;
   if (kind === "zoom") return detailSample(frameCanvas, video, arg);
+  if (kind === "frame" && arg?.motion && !motion && !windowOnly)
+    motion = new MotionStream(video, false);
+  if (kind === "frame" && arg?.motion && motion) {
+    const track = display.getVideoTracks()[0];
+    if (track.muted || track.readyState !== "live") throw screenCancelled;
+    return motion.read(arg, Date.now());
+  }
   if (kind !== "crop")
     return drawScreen(frameCanvas, video, { x: 0, y: 0, width: w, height: h });
   const c = document.createElement("canvas");

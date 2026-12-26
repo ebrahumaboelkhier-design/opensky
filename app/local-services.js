@@ -100,6 +100,7 @@ async function verifyOllama(model, request = fetch, signal) {
     !info.capabilities.includes("vision")
   )
     throw Error("Choose an installed Ollama model with vision support.");
+  return info.thinking?.values;
 }
 async function ready(name, request = fetch, signal) {
   if (name === "whisper" && packaged) {

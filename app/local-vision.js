@@ -263,6 +263,8 @@ class LocalVision {
           think: false,
           options: { temperature: 0, num_predict: point ? 80 : 384 },
         };
+    if (!here)
+      require("./f02").effortPayload(body, this.provider, this.effort?.());
     const requestSignal = AbortSignal.any([
       signal,
       AbortSignal.timeout(modelTimeout),
@@ -419,7 +421,10 @@ class LocalVision {
             throw Error(
               "The Studio model changed. Refresh your connection in Settings.",
             );
-        } else await verifyOllama(this.model, this.request, signal);
+        } else {
+          const levels = await verifyOllama(this.model, this.request, signal);
+          this.catalog?.(this.model, levels);
+        }
         if (signal.aborted) return;
         if (dialogue) {
           const answer = await this.complete(messages, false, signal, {

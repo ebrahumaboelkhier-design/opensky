@@ -340,6 +340,14 @@ class Subscription {
           ? needsNewer
           : "Select an available ChatGPT vision model in Settings.",
       );
+    this.effortModel = model.id;
+    const levels = data.find(
+      (m) => m?.model === model.id,
+    )?.supportedReasoningEfforts;
+    this.catalog?.(
+      model.id,
+      Array.isArray(levels) ? levels.map((e) => e?.reasoningEffort ?? e) : [],
+    );
     this.hasAudio = model.audio;
     // Recheck the live account catalog before requesting higher usage.
     this.tier = model.tiers.find((t) => t.id === this.speed)?.id;
@@ -473,7 +481,7 @@ class Subscription {
     const { turn } = await this.server.request("turn/start", {
       threadId: this.threadId,
       input,
-      effort: "low",
+      effort: this.effort?.(this.effortModel) ?? "low",
       // Without this, Codex would use the speed in the person's own settings.
       serviceTierForTurn: this.tier ?? "default",
     });

@@ -1376,3 +1376,36 @@ A guide like this is only useful if you can trust it, so it changes together wit
 - **You found something here that isn’t true?** That’s a bug, either in the guide or in the app. [Tell us](https://github.com/saadkamal/opensky/issues/new?template=bug.yml).
 
 `npm run check` makes sure that every screen is in this guide, that every link to a file works and that no two rules share a name. It can’t tell whether a sentence is still right. That’s up to us.
+
+## F02 local build
+
+With --fast-voice or --fast-screen, while voice is on, sample the active
+screen video locally at most about four times per second in the background.
+A model request checks current pixels again. Typed requests compare on demand.
+Start each task with a full view. When the next change fits one padded box
+of at most half each side and 20% area, show only that box with close-up
+rules. A wait restores the overview. Keep the original full frame for input
+validation. Reset across sources and fall back to full images for broad
+changes, stale baselines, native live protocols and unsupported captures.
+Use --fast-voice --no-fast-screen to keep the voice changes alone.
+
+Right-click the idle Settings gear for Thinking. The selection lasts until
+quit per model and connection. Default keeps the original provider policy.
+--thinking=low sets an initial preference. ChatGPT uses the account catalog
+after connection, Ollama reads /api/show, DeepSeek uses none/low/high/max.
+Other endpoints need an explicit OPENSKY_EFFORTS environment variable,
+for example {"custom":{"my-model":["none","low","medium","high","max"]}}.
+Declare only values accepted by that exact model. Use xhigh for Max where
+required. Custom uses reasoning_effort, OpenAI and OpenRouter use reasoning.effort.
+Studio uses a boolean template switch (none / high). Unsupported modes keep
+the original behavior. Native live APIs use their existing defaults.
+
+Use --omni-local with a custom OpenAI-compatible base like
+http://127.0.0.1:8080/v1 and an installed model accepting image_url and
+input_audio WAV together. This bypasses Whisper. For servers without tools
+add --omni-read-only. Add --omni-preview for tentative descriptions every
+second during sustained speech. A slow preview skips the next slot. Only
+the completed voice request can use tools. Add --system-audio on Windows
+for read-only playback context. No server auto-install or model conversion.
+Run node --test test/f02.test.js and npm start -- scripts/bench-f02.js.
+The benchmark prints JPEG data URL lengths and median / p95 milliseconds.

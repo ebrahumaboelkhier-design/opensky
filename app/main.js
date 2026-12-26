@@ -1,6 +1,7 @@
 const {
   app,
   BrowserWindow,
+  Menu,
   globalShortcut,
   ipcMain,
   screen,
@@ -240,7 +241,99 @@ const localOnlyMessage = "Try scroll, screenshot, open or label.";
 function setupHandler(name, fn) {
   if (!waylandOnly) ipcMain.handle(name, fn);
 }
-const fastVoice = process.argv.includes("--fast-voice");
+const motionEnabled =
+  process.argv.includes("--fast-screen") ||
+  process.argv.includes("--omni-local") ||
+  (process.argv.includes("--fast-voice") &&
+    !process.argv.includes("--no-fast-screen"));
+const fastVoice = motionEnabled || process.argv.includes("--fast-voice");
+const { capabilities, localOmni } = require("./f02");
+const omniEnabled = () =>
+  localOmni(
+    process.argv.includes("--omni-local"),
+    provider(),
+    config.customBaseUrl,
+  );
+const systemEnabled = () =>
+  windows && omniEnabled() && process.argv.includes("--system-audio");
+let declared = {};
+try {
+  declared = JSON.parse(process.env.OPENSKY_EFFORTS || "{}");
+} catch {
+  console.warn("Invalid OPENSKY_EFFORTS");
+}
+const choices = new Map(),
+  catalogs = new Map();
+function effortKey(mode, model) {
+  return JSON.stringify([
+    mode,
+    model,
+    mode === "custom" ? config.customBaseUrl : "",
+  ]);
+}
+function supported(mode, model) {
+  return capabilities(
+    mode,
+    model,
+    declared,
+    catalogs.get(effortKey(mode, model)),
+  );
+}
+function effortFor(mode, model) {
+  const key = effortKey(mode, model);
+  const chosen =
+    choices.get(key) ??
+    process.argv.find((a) => a.startsWith("--thinking="))?.slice(11);
+  const map = supported(mode, model);
+  if (Object.hasOwn(map, chosen)) return map[chosen];
+}
+ipcMain.on("effort-menu", async (event) => {
+  if (!fromBar(event) || busy || voice || !configured()) return;
+  const mode = provider(),
+    model =
+      modelSettings(config, providerEnv)[mode] ||
+      (mode === "chatgpt" ? chosen : null);
+  const key = effortKey(mode, model);
+  if (mode === "ollama") {
+    try {
+      catalogs.set(
+        key,
+        await require("./local-services").verifyOllama(
+          model,
+          fetch,
+          AbortSignal.timeout(2500),
+        ),
+      );
+    } catch {
+      catalogs.delete(key);
+    }
+    if (
+      !fromBar(event) ||
+      busy ||
+      voice ||
+      mode !== provider() ||
+      model !== modelSettings(config, providerEnv)[mode]
+    )
+      return;
+  }
+  const options = supported(mode, model);
+  const items = Object.keys(options);
+  const current = effortFor(mode, model);
+  Menu.buildFromTemplate([
+    { label: "Thinking · " + (model || mode), enabled: false },
+    ...(items.length
+      ? ["default", ...items].map((k) => ({
+          label: k[0].toUpperCase() + k.slice(1),
+          type: "radio",
+          checked: k === "default" ? !current : current === options[k],
+          click: () => {
+            if (!voice && !busy) choices.set(key, k);
+          },
+        }))
+      : [{ label: "No levels declared", enabled: false }]),
+  ]).popup({ window: bar });
+});
+let packetId = 0;
 const shortcuts = fastVoice
   ? new (require("./fast-voice").FastCommands)()
   : new LocalCommands();
@@ -958,6 +1051,7 @@ function settings() {
 function hearsDirectly() {
   const id = provider();
   return (
+    omniEnabled() ||
     isLive(id) ||
     (id === "openrouter" && !!config.routerAudio) ||
     (id === "chatgpt" && !config.localVoice)
@@ -1956,6 +2050,9 @@ function stop(message = "") {
   } else if (message) problem(message);
 }
 function listeningTip() {
+  if (live?.systemAudio)
+    return "Opensky · Screen + microphone + system sound (read only)";
+  if (live?.omni) return "Opensky · Local screen + microphone";
   return liveModels[provider()] || provider() === "minicpm"
     ? tr("Opensky · Sharing screen and microphone")
     : tr("Opensky · Listening");
@@ -3277,7 +3374,35 @@ function connect() {
         beforeNextStep = showStop();
     }, 600);
   }
+  let lastPacket;
+  const omni = omniEnabled();
   const client = new Client(key, {
+    omni,
+    omniReadOnly: omni && process.argv.includes("--omni-read-only"),
+    preview:
+      omni && process.argv.includes("--omni-preview")
+        ? async (end) => {
+            const valid = () =>
+              client === live &&
+              voice &&
+              !reviewing() &&
+              !windowOnly.active &&
+              omniEnabled();
+            if (!valid()) return;
+            const version = displayVersion;
+            const packet = await fromStream("preview", end);
+            if (valid() && version === displayVersion) return packet;
+          }
+        : null,
+    systemAudio: systemEnabled(),
+    catalog: (model, levels) => catalogs.set(effortKey(mode, model), levels),
+    effort: (model) => effortFor(mode, model || client.model),
+    packet: (image) =>
+      lastPacket &&
+      lastPacket.image === image &&
+      lastPacket.version === displayVersion
+        ? lastPacket
+        : null,
     fastVoice,
     prepare,
     tr: trace,
@@ -3438,7 +3563,7 @@ function connect() {
       progress(text);
     },
     displayVersion: () => displayVersion,
-    frame: async (background = false, working = false) => {
+    frame: async (background = false, working = false, clip) => {
       const token = epoch;
       // A live conversation follows the person too, but only between requests.
       if (background !== true) await followScreen();
@@ -3470,13 +3595,38 @@ function connect() {
       )
         phase = working ? "request" : "listening";
       // A picture from a moment ago comes with the counts from back then.
-      const { frame, hands } = (!windowOnly.active &&
+      const track =
+        motionEnabled &&
+        !windowOnly.active &&
+        !compositor &&
+        background !== true &&
+        !liveModels[mode] &&
+        mode !== "minicpm";
+      if (track)
+        phase = {
+          motion: true,
+          id: ++packetId,
+          previous: lastPacket?.id,
+          clip: omni ? clip : null,
+        };
+      const { frame: sample, hands } = (!clip &&
+        !windowOnly.active &&
         background !== true &&
         guard.takeFrame()) || {
         hands: guard.hands(),
         frame: await media("frame", phase),
       };
       if (version !== displayVersion) return "";
+      const frame = typeof sample === "string" ? sample : sample.image;
+      lastPacket =
+        track && sample?.id === phase.id
+          ? {
+              ...sample,
+              previous: phase.previous,
+              version,
+              bounds: sharedArea(),
+            }
+          : null;
       if (token === epoch && (background !== true || working))
         guard.saw(frame, hands);
       if (token !== epoch || count !== reviewCount() || reviewing()) return "";
@@ -3486,6 +3636,12 @@ function connect() {
     },
     arm,
   });
+  if (omni) {
+    client.voiceReady = async () => {};
+    client.speech.recognize = null;
+    client.speech.onPartial = null;
+    client.speech.pauseBlocks = 38;
+  }
   if (fastVoice && client.speech) {
     client.speech.fast = true;
     client.speech.quickScroll = (text) =>
@@ -3580,6 +3736,13 @@ async function startListening(requested, automatic) {
     setup.open("ai");
     return;
   }
+  if (process.argv.includes("--omni-local") && (!omniEnabled() || compositor))
+    throw Error(
+      "Omni needs a custom API on 127.0.0.1 or [::1] and screen video.",
+    );
+  if (process.argv.includes("--system-audio") && !systemEnabled())
+    throw Error("System sound requires Windows and --omni-local.");
+  if (omniEnabled() && automatic) return;
   if (!hearsDirectly() && !whisperLanguage(config.language))
     throw Error(
       "Opensky can’t turn this language into text on this computer yet. Type instead, or choose another language.",
@@ -3647,7 +3810,17 @@ async function startListening(requested, automatic) {
   ui("busy", false);
   presence?.setToolTip(listeningTip());
   watchEscape();
-  return { capture: !compositor, rate: client.rate || 24000 };
+  return {
+    capture: !compositor,
+    rate: client.rate || 24000,
+    motion:
+      motionEnabled &&
+      !compositor &&
+      !isLive(provider()) &&
+      provider() !== "minicpm",
+    omni: client.omni,
+    system: client.systemAudio,
+  };
 }
 // Prepare the local CLI during typing. No microphone, frames or prompt are sent.
 ipcMain.on("warm", () => {
@@ -4325,6 +4498,17 @@ else
     session.defaultSession.setDisplayMediaRequestHandler((req, callback) => {
       if (waylandOnly || req.frame !== bar.webContents.mainFrame)
         return callback(null);
+      if (req.audioRequested) {
+        if (!voice || !live?.systemAudio || windowOnly.active)
+          return callback(null);
+        return sharing.answer((source) =>
+          callback(
+            source && voice && live?.systemAudio
+              ? { ...source, audio: "loopback" }
+              : null,
+          ),
+        );
+      }
       sharing.answer(callback);
     });
     overlay = windowFor("overlay", {

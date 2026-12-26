@@ -107,10 +107,47 @@ class ChatCompletions {
   audio(data) {
     if (this.closed) return;
     this.speech.push(data);
+    const speech = this.speech;
+    if (
+      this.omni &&
+      this.preview &&
+      speech.active &&
+      speech.parts.length % 50 === 0 &&
+      !speech.quiet &&
+      !this.previewController
+    ) {
+      const controller = (this.previewController = new AbortController());
+      require("./f02")
+        .previewClip(
+          this,
+          Buffer.concat(speech.parts.slice(-50)),
+          controller.signal,
+        )
+        .catch(() => {})
+        .finally(() => {
+          if (this.previewController === controller)
+            this.previewController = null;
+        });
+    }
+  }
+  stopPreview() {
+    this.previewController?.abort();
+    this.previewController = null;
   }
   async ask(text, audio, pending, context = "") {
+    this.stopPreview();
     if (this.closed) return;
     this.turn?.abort();
+    const clip =
+      this.omni && audio
+        ? {
+            end: Date.now(),
+            ms: Math.ceil(
+              (Buffer.byteLength(audio.split(",")[1], "base64") - 44) / 32,
+            ),
+          }
+        : null;
+    const readOnly = !!(clip && (this.systemAudio || this.omniReadOnly));
     const { label } = this.constructor;
     const endpoint = this.constructor.endpoint ?? this.endpoint;
     const turn = pending?.controller ?? new AbortController();
@@ -176,7 +213,11 @@ class ChatCompletions {
         if (i !== correctionRound) this.arm();
         if (!dialogue && i !== correctionRound) {
           this.status("Looking…");
-          const shot = await view.read(() => !turn.signal.aborted, box);
+          const shot = await view.read(
+            () => !turn.signal.aborted,
+            box,
+            i ? null : clip,
+          );
           if (turn.signal.aborted) return;
           const { image: url, hint, prompt: mode } = shot;
           const content = [
@@ -186,6 +227,9 @@ class ChatCompletions {
                   text: mode || "Updated screen after your actions.",
                 }
               : prompt,
+            ...(!i && clip
+              ? require("./f02").omniParts(this.packet?.(url), this.systemAudio)
+              : []),
             ...(hint ? [{ type: "text", text: hint }] : []),
             { type: "image_url", image_url: { url } },
           ];
@@ -205,7 +249,13 @@ class ChatCompletions {
             "Content-Type": "application/json",
             ...this.constructor.headers,
           },
-          body: JSON.stringify(this.payload(messages, dialogue)),
+          body: JSON.stringify(
+            require("./f02").effortPayload(
+              this.payload(messages, dialogue || readOnly),
+              this.provider,
+              this.effort?.(),
+            ),
+          ),
         }).catch((e) => {
           throw Error(this.failure(e));
         });
@@ -234,6 +284,8 @@ class ChatCompletions {
         if (!message) throw Error("No response from " + label + ".");
         // DeepSeek refuses a request with tools if an earlier answer comes back
         // without the thoughts it sent along, also one that Opensky wrote.
+        if (readOnly && message.tool_calls?.length)
+          throw Error("This voice request is read only. No actions ran.");
         if (message.reasoning_content) this.thinks = true;
         if (!message.tool_calls?.length) {
           if (typeof message.content !== "string" || !message.content.trim())
@@ -359,6 +411,7 @@ class ChatCompletions {
     ].slice(-8);
   }
   interrupt() {
+    this.stopPreview();
     // “No, make it green” only makes sense next to the request it corrects.
     if (this.unfinished) this.remember(this.unfinished.text, interrupted);
     this.unfinished = null;
@@ -367,6 +420,7 @@ class ChatCompletions {
     this.cancel();
   }
   close() {
+    this.stopPreview();
     this.closed = true;
     this.turn?.abort();
     this.speech.reset();

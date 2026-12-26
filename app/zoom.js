@@ -122,7 +122,7 @@ class View {
     this.count = 0;
   }
 
-  async read(current, box) {
+  async read(current, box, clip) {
     const client = this.#client;
     // Drop the previous one-use binding before requesting any new image.
     const bound = this.#run;
@@ -158,18 +158,38 @@ class View {
       if (!matchesCrop(box, region, this.#bounds))
         throw Error("Invalid region");
     } else {
-      image = frame = await client.frame();
+      image = frame = await (clip
+        ? client.frame(false, false, clip)
+        : client.frame());
+      const packet = client.packet?.(frame);
+      const detail = packet?.detail;
+      if (
+        !this.region &&
+        !outdated &&
+        client.zoom &&
+        detail &&
+        this.baseline != null &&
+        packet.previous === this.baseline &&
+        inline(detail.image)
+      ) {
+        image = detail.image;
+        region = detail.region;
+        this.#bounds = packet.bounds;
+      }
+      this.baseline = region ? undefined : packet?.id;
       if (!current()) return;
       if ((client.bind && !frame) || (client.zoom && !inline(frame)))
         throw Error("Missing screen image.");
     }
-    const hint = client.observe && (await client.observe(frame, !box));
+    if (box) this.baseline = undefined;
+    const hint =
+      !region && client.observe && (await client.observe(frame, !box));
     if (!current()) return;
     this.#run = client.bind ? client.bind(frame) : (steps) => client.act(steps);
     if (typeof this.#run !== "function")
       throw Error("Paused · The target changed. Ask again.");
-    if (!box && client.zoom) this.#source = frame;
-    const prompt = box
+    if (!region && client.zoom) this.#source = frame;
+    const prompt = region
       ? detailPrompt
       : outdated
         ? outdatedPrompt
@@ -178,7 +198,7 @@ class View {
           : "";
     this.region = region;
     // Full-screen control hints belong only with full-screen pictures.
-    return { image, prompt, hint: box ? "" : hint };
+    return { image, prompt, hint: region ? "" : hint };
   }
 
   resolve(batch) {

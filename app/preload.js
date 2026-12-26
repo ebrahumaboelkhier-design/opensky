@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("sky", {
   send: (name, ...args) => {
     if (
       [
+        "effort-menu",
         "resize",
         "stop",
         "hide",
