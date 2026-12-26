@@ -1,3 +1,4 @@
+let deviceWatch;
 let handsLabel = "",
   wakeArmed = false;
 const $ = (id) => document.getElementById(id);
@@ -84,6 +85,9 @@ function setRoom() {
 }
 setRoom();
 screen.addEventListener?.("change", fit);
+globalThis.addEventListener?.("online", () => {
+  if (handsLabel) sky.send("next", "voice-online");
+});
 
 function announce(text) {
   if ($("live").textContent !== text) $("live").textContent = text;
@@ -402,6 +406,7 @@ function releaseDisplay() {
   current?.getTracks().forEach((t) => t.stop());
 }
 function reset() {
+  deviceWatch?.abort();
   handsLabel = "";
   wakeArmed = false;
   version++;
@@ -426,7 +431,7 @@ async function startVoice(automatic, trialId) {
   wakeArmed = !!session.armed;
   handsLabel = session.hands
     ? wakeArmed
-      ? "OpenSky"
+      ? session.wakeLabel || "OpenSky"
       : session.destination
     : "";
   show("listening");
@@ -458,7 +463,19 @@ async function attachMicrophone(session, v, deviceId) {
   if (deviceId && track.getSettings?.().deviceId !== deviceId)
     return audioFailed();
   track.onended = audioFailed;
+  const pinned = session.hands && track.getSettings?.().deviceId;
+  function checkDevice() {
+    if (v !== version || !pinned || retired) return;
+    if (track.getSettings?.().deviceId !== pinned) audioFailed();
+  }
   let retired = false;
+  if (pinned && navigator.mediaDevices.addEventListener) {
+    deviceWatch?.abort();
+    deviceWatch = new AbortController();
+    navigator.mediaDevices.addEventListener("devicechange", checkDevice, {
+      signal: deviceWatch.signal,
+    });
+  }
   async function restore() {
     const id = track.getSettings?.().deviceId;
     if (
@@ -495,6 +512,8 @@ async function attachMicrophone(session, v, deviceId) {
   let lastBlock = performance.now();
   function checkAudio() {
     if (v !== version) return;
+    checkDevice();
+    if (v !== version) return;
     const remaining = 5000 - (performance.now() - lastBlock);
     if (remaining <= 0) return restore();
     audioTimer = setTimeout(checkAudio, remaining);
@@ -511,6 +530,7 @@ async function attachMicrophone(session, v, deviceId) {
   processor.port.onmessage = ({ data }) => {
     if (retired || !voice || v !== version) return;
     if (data?.byteLength !== rate / 25) return audioFailed();
+    if (pinned && track.readyState === "ended") return audioFailed();
     lastBlock = performance.now();
     if (!audioReady) {
       audioReady = true;
@@ -990,8 +1010,8 @@ sky.on("ui", async (name, data) => {
       break;
     case "hands":
       if (voice) {
-        handsLabel = data;
-        wakeArmed = data === "OpenSky";
+        handsLabel = data.label ?? data;
+        wakeArmed = data.armed ?? data === "OpenSky";
       }
       break;
     case "listening":

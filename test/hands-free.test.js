@@ -161,3 +161,224 @@ test("R4: editing and review block execution, name alone never interrupts work",
   assert.equal(stops, 1);
   v.close();
 });
+const { wakeName } = require("../app/wake-word");
+test("R5: names match complete words, preserve arbitrary command spelling and reject ambiguous controls", () => {
+  const name = wakeName("  سما  ", spokenStop);
+  assert.equal(
+    parse("يا سَمَا، اكتب أَمَل", true, spokenStop, name).text,
+    "اكتب أَمَل",
+  );
+  assert.equal(
+    parse("Hey Night Bird, RUN ABC", true, spokenStop, "Night Bird").text,
+    "RUN ABC",
+  );
+  for (const text of ["سماح", "انت يا سما", "OpenSky", "سماوي"])
+    assert.equal(parse(text, true, spokenStop, name), undefined);
+  for (const text of [
+    "",
+    "x",
+    "Stop",
+    "استنى",
+    "وَقّف",
+    "a.*",
+    "one two three four five",
+    "A".repeat(38),
+    "hello\u202eabc",
+  ])
+    assert.throws(() => wakeName(text, spokenStop));
+});
+test("R5: suppress short-lived echo even after standby, never suppress explicit Stop", () => {
+  let now = 5,
+    stops = 0;
+  const calls = [];
+  const v = new HandsFree(
+    host({
+      stop: () => stops++,
+      now: () => now,
+      command: (s) => calls.push(s),
+    }),
+    "continuous",
+  );
+  v.echo.remember("OpenSky, open calendar. Stop");
+  v.sleep();
+  v.accept("OpenSky open calendar");
+  assert.equal(v.armed, true);
+  v.accept("stop");
+  assert.equal(stops, 1);
+  now += 3600;
+  v.accept("OpenSky open calendar");
+  assert.deepEqual(calls, ["open calendar"]);
+  v.close();
+});
+test("R5: overlapping wake and next utterance can forward text but never pre-wake PCM", async () => {
+  const first = Promise.withResolvers(),
+    results = [first.promise, "question", "fresh"];
+  const calls = [];
+  const v = new HandsFree(
+    host({
+      command: (s, parts) => calls.push([s, parts?.length]),
+      recognize: () => results.shift(),
+    }),
+    "wake",
+  );
+  clip(v);
+  clip(v);
+  first.resolve("OpenSky");
+  await tick();
+  clip(v);
+  await tick();
+  assert.deepEqual(calls, [
+    ["question", undefined],
+    ["fresh", 32],
+  ]);
+  v.close();
+});
+test("R5: local recognition outage discards queued audio and re-arms after health probe", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let calls = 0,
+    probes = 0;
+  const v = new HandsFree(
+    host({
+      command: assert.fail,
+      recognize: async () => {
+        calls++;
+        throw Error("Local Whisper disconnected.");
+      },
+      localReady: async () => probes++,
+    }),
+    "continuous",
+  );
+  clip(v);
+  clip(v);
+  await tick();
+  assert.equal(v.recovering, "speech");
+  clip(v);
+  assert.equal(calls, 1);
+  v.online();
+  v.online();
+  await tick();
+  t.mock.timers.tick(600);
+  assert.equal(probes, 1);
+  assert.equal(v.armed, true);
+  assert.equal(v.recovering, false);
+  v.close();
+});
+test("R5: recovery refuses changed destination before probing, no retry after close", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let target = true,
+    stops = 0;
+  const v = new HandsFree(
+    host({
+      stop() {
+        stops++;
+        v.close();
+      },
+      current: () => target,
+      reconnect: assert.fail,
+    }),
+    "continuous",
+  );
+  v.recover("Connection reset");
+  target = false;
+  v.online();
+  v.online();
+  t.mock.timers.tick(500);
+  assert.equal(stops, 1);
+});
+test("R5: online events coalesce across backoff and Stop aborts an in-flight probe", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let calls = 0,
+    probe;
+  const wait = Promise.withResolvers();
+  const v = new HandsFree(
+    host({
+      reconnect: async (signal) => {
+        calls++;
+        probe = signal;
+        await wait.promise;
+      },
+      indicate: assert.fail,
+    }),
+    "continuous",
+  );
+  v.recover("Disconnected");
+  v.online();
+  v.online();
+  t.mock.timers.tick(600);
+  assert.equal(calls, 1);
+  v.close();
+  assert.ok(probe.aborted);
+  wait.resolve();
+  await tick();
+});
+test("R5: idle memory stays bounded and 60s of silence never invokes Whisper", () => {
+  const v = new HandsFree(host({ recognize: assert.fail }), "wake");
+  const silence = new ArrayBuffer(640);
+  for (let i = 0; i < 3000; i++) v.push(silence);
+  assert.equal(v.parts.length, 10);
+  assert.equal(v.pending, undefined);
+  v.close();
+});
+test(
+  "R5: loopback speech disconnect probes health without replaying a lost clip",
+  { timeout: 6000 },
+  async (t) => {
+    const { once } = require("node:events");
+    const { ready, transcribe } = require("../app/local-services");
+    const { wave } = require("../app/speech");
+    const sent = [];
+    const server = require("node:http").createServer(async (req, res) => {
+      for await (const data of req) void data;
+      sent.push(req.url);
+      if (sent.length === 1) return req.socket.destroy();
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify(
+          req.url === "/health"
+            ? { status: "ok" }
+            : { text: "OpenSky new command" },
+        ),
+      );
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const old = process.env.OPENSKY_WHISPER_PORT;
+    process.env.OPENSKY_WHISPER_PORT = String(server.address().port);
+    const restored = Promise.withResolvers(),
+      completed = Promise.withResolvers();
+    const v = new HandsFree(
+      host({
+        localReady: (signal) => ready("whisper", fetch, signal),
+        recognize: (parts, signal) =>
+          transcribe(
+            wave(Buffer.concat(parts.map((p) => Buffer.from(p))), 16000),
+            fetch,
+            signal,
+            "en",
+          ),
+        indicate: (armed) => {
+          if (armed && v.recovering === false && sent.length > 1)
+            restored.resolve();
+        },
+        command: completed.resolve,
+        fail: restored.reject,
+      }),
+      "continuous",
+    );
+    t.after(() => {
+      v.close();
+      server.closeAllConnections();
+      server.close();
+      if (old === undefined) delete process.env.OPENSKY_WHISPER_PORT;
+      else process.env.OPENSKY_WHISPER_PORT = old;
+    });
+    clip(v);
+    clip(v);
+    await restored.promise;
+    assert.deepEqual(sent, ["/inference", "/health"]);
+    assert.equal(v.armed, true);
+    clip(v);
+    assert.equal(await completed.promise, "new command");
+    assert.deepEqual(sent, ["/inference", "/health", "/inference"]);
+  },
+);

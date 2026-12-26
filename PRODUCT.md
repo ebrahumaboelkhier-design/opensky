@@ -1474,7 +1474,7 @@ and restart for the normal voice path.
 | `npm start -- . --wake-once` | After a completed turn, release the provider and screen and wait for the name again. |
 
 These modes override VOICE-3, VOICE-8 and VOICE-10 as follows. The bar shows
-OpenSky in local standby and the destination in active listening. Press
+the configured wake name in local standby and the destination in active listening. Press
 the mic in standby or say “OpenSky, describe this”. A separate command
 after the name works too. A name alone during work does not interrupt.
 The focused-bar shortcut can hide the idle bar while the tray has Stop.
@@ -1484,10 +1484,10 @@ Full dismissal, lock/suspend events, revoked access or Stop end the session.
   “لا قصدي …” starts a replacement. Completed effects remain in place.
 - “ارجع لوضع الانتظار” or “standby” releases the client and waits locally.
   “وقف”, “Stop”, Escape and the Stop button end capture. Start manually again.
-- Voice is transcribed locally after a pause. No raw audio goes to the AI.
-  This path uses final text and the normal command checks. Direct Omni audio,
-  MiniCPM captions, system audio and speculative early execution are outside
-  this mode. Use the ordinary voice path for those features.
+- Voice is transcribed locally after a pause. The default path uses final
+  text and the normal command checks. R5 adds optional local Omni input.
+  MiniCPM captions, system audio and speculative early execution remain
+  outside this mode.
 - A five-second stall allows one repair with granted permission and an exact
   live device ID. Repair returns to name standby. A missing or ended track,
   a different device or a second failure requires manual restart.
@@ -1504,3 +1504,46 @@ See [controller tests](test/hands-free.test.js), [main-process tests](test/typed
 and [renderer tests](test/bar-preview.test.js). Before release measure real
 wake accuracy, echo, false triggers, idle power, Bluetooth changes, locked
 sessions and live outages on each supported system.
+
+## Wake name, recovery and local Omni (F04 R5)
+
+Start with `npm start -- . --wake-word` or `--wake-once`. Set up the
+text-capable provider and local Whisper as in R4. With the mic off:
+
+1. Type `/wake-name سما` in the bar. Choose one to four words with at
+   least three letters. Avoid control words. A longer, distinctive phrase
+   usually makes the next test easier to interpret.
+2. Press the microphone and say just the name. The test ends capture.
+   A mismatch or an extra command cannot save a name or execute a task.
+3. After a match, type `/wake-save`. Press the microphone once to arm.
+   Say “يا سما، افتح كروم”. To remove the name, stop and type `/wake-reset`.
+   This restores OpenSky and its Arabic variants.
+
+A configured phrase replaces the default. Recognition uses whole words
+with optional “Hey” or “يا”, case folding and Arabic diacritic handling.
+This tests the local transcript. No speaker template is trained.
+
+For a compatible local OpenAI-style gateway on 127.0.0.1 or [::1], use
+`npm start -- . --wake-word --omni-local --omni-read-only` for the first
+trial. Wake first and wait for Local Omni before speaking a separate
+question. Only an eligible active voice turn can send a mono 16 kHz WAV
+with the current screen. Inline wake requests, overlapping speech, and
+spoken corrections use text for the model request. System capture stays
+off. Remove `--omni-read-only` to allow checked actions. No automatic
+fallback to a different provider occurs.
+
+Spoken commands remain subject to R4 checks. The assistant compares recent
+reply text for 3.5 seconds to reduce echo-triggered turns. Stop, pause
+and standby remain available. An intentional repetition can also be
+filtered. Echo cancellation is requested from the OS. Whisper still does
+recognition, so measure real-device power and false wakes independently.
+Noise-floor sorting runs at most once per ten 20 ms blocks in this mode.
+
+A network-online notification advances one pending retry. A lost speech
+service drops unfinished clips and checks local health only. While speech
+is offline use Stop or Escape. On recovery wait for the name again.
+A changed microphone identity ends capture. Destination changes invalidate
+old results. Never replay an interrupted click or request automatically.
+[Wake matching](app/wake-word.js) and [session logic](app/hands-free.js)
+are independent of Electron. Android must supply microphone permissions,
+PCM, the local recognizer, lifecycle, playback and connectivity events.

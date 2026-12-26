@@ -123,6 +123,15 @@ function loadCommand(t, Client, driver = {}, cursor, options = {}) {
   });
   if (options.capturesOff)
     stub("../app/windows-capture", { capturesOff: options.capturesOff });
+  if (options.wakeStore)
+    stub("../app/save-file", {
+      saveFile: (_, text) => options.wakeStore(JSON.parse(text)),
+    });
+  if (options.omniTest)
+    stub("../app/vercel", {
+      ...require("../app/vercel"),
+      CustomGateway: Client,
+    });
   stub("../app/codex", { Subscription: Client });
   stub("../app/gemini", { Gemini: Client });
   stub("../app/minicpm", Client);
@@ -205,7 +214,11 @@ function loadCommand(t, Client, driver = {}, cursor, options = {}) {
       ? Object.create(process, {
           argv: {
             value: options.voiceLab
-              ? [...process.argv, options.voiceFlag ?? "--voice-session-lab"]
+              ? [
+                  ...process.argv,
+                  options.voiceFlag ?? "--voice-session-lab",
+                  ...(options.flags || []),
+                ]
               : options.parallel
                 ? [...process.argv, "--parallel-tasks"]
                 : process.argv,
@@ -1692,13 +1705,14 @@ test("R3: active lab capture keeps the warm client after idle", async (t) => {
   bar.stop();
 });
 
-function handsBar(t, voiceFlag, localSpeech = {}) {
+function handsBar(t, voiceFlag, localSpeech = {}, options = {}) {
   const calls = [],
     clients = [];
   let words = "";
   class Provider {
     constructor(_, callbacks) {
       Object.assign(this, callbacks);
+      this.speech = {};
       clients.push(this);
     }
     interrupt() {
@@ -1707,7 +1721,8 @@ function handsBar(t, voiceFlag, localSpeech = {}) {
     close() {
       this.closed = true;
     }
-    async ask(input) {
+    async ask(input, audio) {
+      options.inspect?.(input, audio);
       calls.push(input);
       this.done("Result");
     }
@@ -1716,6 +1731,7 @@ function handsBar(t, voiceFlag, localSpeech = {}) {
     }
   }
   const bar = loadCommand(t, Provider, {}, () => ({ x: 0, y: 0 }), {
+    ...options,
     voiceFlag,
     voiceLab: true,
     localSpeech: {
@@ -1856,3 +1872,87 @@ test(
     assert.deepEqual(calls, ["check this"]);
   },
 );
+test("R5: pronunciation test never calls the provider, save and reset are explicit", async (t) => {
+  const saved = [];
+  const { bar, clients, calls, speak } = handsBar(
+    t,
+    "--wake-word",
+    {},
+    { wakeStore: (c) => saved.push(c) },
+  );
+  bar({}, "/wake-name سما");
+  const trial = await bar.listen();
+  assert.equal(trial.testing, true);
+  await speak(trial.captureId, "سما افتح كروم");
+  assert.equal(clients.length, 0);
+  bar({}, "/wake-save");
+  assert.equal(saved.length, 0);
+  bar({}, "/wake-name سما");
+  const good = await bar.listen();
+  await speak(good.captureId, "يا سَمَا");
+  assert.equal(saved.length, 0);
+  bar({}, "/wake-save");
+  assert.equal(saved[0]?.wakeName, "سما");
+  const session = await bar.listen();
+  assert.equal(session.wakeLabel, "سما");
+  await speak(session.captureId, "OpenSky ignore");
+  await speak(session.captureId, "يا سما، سؤال");
+  assert.deepEqual(calls, ["سؤال"]);
+  bar.stop();
+  bar({}, "/wake-reset");
+  assert.equal(Object.hasOwn(saved[1], "wakeName"), false);
+  assert.equal((await bar.listen()).wakeLabel, "OpenSky");
+});
+test("R5: local Omni never gets pre-wake audio, inline wake or correction clips", async (t) => {
+  const payload = [];
+  const config = {
+    provider: "custom",
+    customBaseUrl: "http://127.0.0.1:8080/v1",
+  };
+  const { bar, speak, clients } = handsBar(
+    t,
+    "--wake-word",
+    {},
+    {
+      config,
+      omniTest: true,
+      flags: ["--omni-local"],
+      inspect: (text, audio) => payload.push({ text, audio }),
+    },
+  );
+  const session = await bar.listen();
+  assert.equal(session?.destination, "Local Omni");
+  const id = session.captureId;
+  await speak(id, "ambient");
+  assert.equal(clients.length, 0);
+  await speak(id, "OpenSky first question");
+  await speak(id, "second question");
+  await speak(id, "no I mean something else");
+  assert.deepEqual(
+    payload.map((x) => x.text),
+    ["first question", "second question", "something else"],
+  );
+  assert.equal(payload[0].audio, undefined);
+  assert.equal(payload[2].audio, undefined);
+  const wav = Buffer.from(payload[1].audio.split(",")[1], "base64");
+  assert.equal(wav.readUInt32LE(24), 16000);
+  assert.equal(wav.readUInt32LE(40), 30 * 640);
+  config.customBaseUrl = "http://127.0.0.1:8081/v1";
+  await speak(id, "never transfer to another server");
+  assert.equal(payload.length, 3);
+  assert.ok(clients.at(-1).closed);
+});
+test("R5: remote custom API cannot start the local Omni path", async (t) => {
+  const { bar, clients } = handsBar(
+    t,
+    "--wake-word",
+    {},
+    {
+      config: { provider: "custom", customBaseUrl: "https://example.com/v1" },
+      omniTest: true,
+      flags: ["--omni-local"],
+    },
+  );
+  assert.equal(await bar.listen(), undefined);
+  assert.equal(clients.length, 0);
+});

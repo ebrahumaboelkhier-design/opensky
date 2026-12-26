@@ -1,11 +1,10 @@
 // Host supplies local recognition, cancellation, transport and UI. No Electron,
 // files or provider audio here. One input frame is 20 ms mono PCM16 at 16 kHz.
-const name =
-  /^(?:hey\s+|يا\s+)?(?:open\s*sky|[اأآ]و?بن\s*سكا[يى])(?=$|[\s،,.!?:؟])(?:[\s،,.!?:؟]*)/iu;
-function parse(text, armed, stop) {
+const { prefix, EchoGuard } = require("./wake-word");
+function parse(text, armed, stop, label) {
   const line = text.trim().normalize("NFC");
-  const hit = line.match(name);
-  const rest = line.slice(hit?.[0].length ?? 0);
+  const hit = prefix(line, label);
+  const rest = line.slice(hit?.length ?? 0);
   const control = rest
     .replace(/[\u064b-\u0652ـ]/gu, "")
     .replace(/[.!?؟،]+$/u, "")
@@ -32,6 +31,7 @@ function parse(text, armed, stop) {
   return {
     kind: "command",
     text: correction.trim(),
+    named: !!hit,
     correct: correction !== rest,
   };
 }
@@ -53,10 +53,13 @@ class HandsFree {
   revision = 0;
   constructor(host, mode) {
     this.host = host;
+    this.echo = new EchoGuard(host.now);
+    this.label = host.label;
     this.once = mode === "once";
     this.armed = mode !== "continuous";
   }
   clear() {
+    this.audioEligible = false;
     this.overflow = false;
     this.parts = [];
     this.loud = this.quiet = 0;
@@ -67,19 +70,30 @@ class HandsFree {
   }
   close() {
     this.closed = true;
+    this.echo.reference = "";
+    this.probe = null;
+    this.retryAbort?.abort();
     this.clear();
     clearTimeout(this.timer);
   }
   // Keep only 200 ms of onset. Drop overlong clips through the next gap,
   // never execute a fragment of a long sentence.
   push(bytes) {
-    if (this.closed || bytes?.byteLength !== 640) return;
+    if (
+      this.closed ||
+      !(bytes instanceof ArrayBuffer) ||
+      bytes.byteLength !== 640
+    )
+      return;
+    if (this.recovering === "speech") return;
     const loud = this.host.loud(bytes);
     this.quiet = loud ? 0 : this.quiet + 1;
     if (this.overflow) {
       if (this.quiet >= 22) this.overflow = false;
       return;
     }
+    if (!this.parts.length)
+      this.audioEligible = !this.armed && !this.recovering && !this.editing;
     this.parts.push(bytes);
     if (loud) this.loud++;
     if (!this.loud && this.parts.length > 10) this.parts.shift();
@@ -90,7 +104,7 @@ class HandsFree {
       return;
     }
     if (!this.loud || this.quiet < 22) return;
-    const clip = this.parts,
+    const clip = { parts: this.parts, eligible: this.audioEligible },
       count = this.loud;
     this.parts = [];
     this.loud = 0;
@@ -106,11 +120,22 @@ class HandsFree {
     const rev = this.revision;
     const controller = (this.pending = new AbortController());
     try {
-      const text = await this.host.recognize(clip, controller.signal);
+      const text = await this.host.recognize(clip.parts, controller.signal);
       if (this.closed || rev !== this.revision) return;
-      this.accept(text);
+      this.accept(text, clip.eligible ? clip.parts : null);
     } catch (error) {
-      if (!this.closed && rev === this.revision) this.host.fail(error);
+      if (!this.closed && rev === this.revision) {
+        if (
+          this.host.localReady &&
+          (error.cause?.name === "TimeoutError" ||
+            /local whisper disconnected|voice stopped unexpectedly|local whisper took more/i.test(
+              error.message,
+            ))
+        ) {
+          this.sleep();
+          this.retry("speech");
+        } else this.host.fail(error);
+      }
     } finally {
       if (this.pending === controller) {
         this.pending = null;
@@ -120,12 +145,38 @@ class HandsFree {
       }
     }
   }
-  accept(text) {
+  activate() {
+    if (
+      this.closed ||
+      this.recovering ||
+      this.host.testing ||
+      !this.armed ||
+      this.host.blocked()
+    )
+      return;
+    this.armed = false;
+    // An overlapping utterance may still be transcribed locally, never uploaded.
+    if (!this.loud) this.parts = [];
+    this.audioEligible = false;
+    this.host.indicate(false);
+  }
+  accept(text, parts) {
     if (this.closed) return;
-    const action = parse(text, this.armed, this.host.stopWord);
+    if (this.host.current && !this.host.current()) return this.host.stop();
+    const action = parse(text, this.armed, this.host.stopWord, this.label);
+    if (this.host.testing) {
+      if (action?.kind === "stop") return this.host.stop();
+      return this.host.testResult(action?.kind === "wake");
+    }
     if (!action) return;
     if (action.kind === "stop") return this.host.stop();
-    if (this.editing || this.host.blocked()) return;
+    if (
+      this.editing ||
+      this.host.blocked() ||
+      ((action.kind === "command" || action.kind === "wake") &&
+        this.echo.matches(text))
+    )
+      return;
     if (action.kind === "standby") return this.sleep();
     if (this.recovering) return;
     if (action.kind === "pause" || action.correct) {
@@ -133,13 +184,16 @@ class HandsFree {
       this.host.interrupt();
       if (!action.text) return;
     }
-    if (this.armed) {
-      this.armed = false;
-      this.host.indicate(false);
-    }
-    if (action.kind === "command") this.host.command(action.text);
+    if (this.armed) this.activate();
+    if (!this.armed && action.kind === "command")
+      this.host.command(
+        action.text,
+        action.named || action.correct ? null : parts,
+      );
   }
   sleep() {
+    this.probe = null;
+    this.retryAbort?.abort();
     this.clear();
     clearTimeout(this.timer);
     this.recovering = false;
@@ -150,22 +204,44 @@ class HandsFree {
   recover(message) {
     if (this.closed || this.armed || !transient(message)) return false;
     if (this.recovering) return true;
-    this.recovering = true;
+    this.retry("provider");
+    return true;
+  }
+  online() {
+    this.probe?.();
+  }
+  retry(kind) {
+    const speech = kind === "speech";
+    this.recovering = kind;
     this.clear();
-    this.host.detach();
-    this.host.offline();
+    if (!speech) this.host.detach();
+    this.host.offline(kind);
     const attempt = async (n) => {
       if (this.closed || !this.recovering || token !== this.recovery) return;
+      if (this.host.current && !this.host.current()) return this.host.stop();
+      this.probe = null;
+      const controller = (this.retryAbort = new AbortController());
       try {
-        await this.host.reconnect();
+        if (speech) await this.host.localReady(controller.signal);
+        else await this.host.reconnect(controller.signal);
         if (this.closed || token !== this.recovery || !this.recovering) return;
+        if (this.host.current && !this.host.current()) return this.host.stop();
         this.recovering = false;
         this.clear();
-        this.host.indicate(false);
+        this.host.indicate(this.armed);
       } catch (e) {
         if (this.closed || token !== this.recovery || !this.recovering) return;
-        this.host.detach();
-        if (!transient(e.message)) return this.host.fail(e);
+        if (!speech) this.host.detach();
+        if (
+          !transient(e.message) &&
+          !(
+            speech &&
+            /cannot reach whisper|timed out|voice couldn.t start/i.test(
+              e.message,
+            )
+          )
+        )
+          return this.host.fail(e);
         // After six consecutive failures probe only once every two minutes.
         const delay =
           n >= 6
@@ -174,12 +250,19 @@ class HandsFree {
                 30000,
                 Math.round(500 * 2 ** n * (1 + Math.random() * 0.4)),
               );
-        this.timer = setTimeout(() => attempt(n + 1), delay);
+        this.probe = () => {
+          clearTimeout(this.timer);
+          void attempt(n + 1);
+        };
+        this.timer = setTimeout(this.probe, delay);
       }
     };
     const token = (this.recovery = {});
-    this.timer = setTimeout(() => attempt(1), 500);
-    return true;
+    this.probe = () => {
+      clearTimeout(this.timer);
+      void attempt(1);
+    };
+    this.timer = setTimeout(this.probe, 500);
   }
 }
 module.exports = { HandsFree, parse, transient };

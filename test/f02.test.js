@@ -241,3 +241,12 @@ test("real loopback HTTP preview while talking and final mic turn with tools", a
   assert.ok(calls[1].body.tools.length);
   bot.close();
 });
+test("R5: read-only Omni does not expose tools on a wake transcript without audio", async () => {
+  const { bot, packets } = gateway(false, { content: "answer" });
+  bot.handsOmni = bot.omniReadOnly = true;
+  await bot.ask("describe this screen");
+  assert.equal(packets.length, 1);
+  assert.equal(packets[0].tools, undefined);
+  assert.ok(!JSON.stringify(packets[0]).includes("input_audio"));
+  bot.close();
+});

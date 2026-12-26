@@ -259,7 +259,48 @@ const handsMode = process.argv.includes("--wake-once")
     : process.argv.includes("--continuous-voice")
       ? "continuous"
       : null;
-let hands, startingHands;
+let hands, startingHands, wakeTrial, testedName;
+const { wakeName } = require("./wake-word");
+function manageWake(input) {
+  if (voice || busy || startingHands || reviewing() || lesson || setup?.active)
+    return;
+  if (!handsMode)
+    return end("note", "Start with --wake-word to choose a name.");
+  const verb = input.split(/\s/u)[0];
+  try {
+    if (verb === "/wake-name") {
+      testedName = wakeTrial = undefined;
+      wakeTrial = wakeName(input.slice(verb.length), spokenStop);
+      return end(
+        "reply",
+        "Press the mic and say only “" +
+          wakeTrial +
+          "”. This test stays local.",
+      );
+    }
+    if (input === "/wake-save" && testedName) {
+      write({ ...config, wakeName: testedName });
+      testedName = undefined;
+      return end("reply", "Wake name saved · " + config.wakeName);
+    }
+    if (input === "/wake-reset") {
+      wakeTrial = testedName = undefined;
+      const next = { ...config };
+      delete next.wakeName;
+      write(next);
+      return end("reply", "Wake name reset · OpenSky");
+    }
+  } catch {
+    return end(
+      "reply",
+      "Could not save or test the name. Use 3–36 letters, up to four words. Avoid control commands.",
+    );
+  }
+  return end(
+    "reply",
+    "Type /wake-name followed by a name. Test it before /wake-save.",
+  );
+}
 const voiceLab =
   handsMode || process.argv.includes("--voice-session-lab")
     ? new (require("./voice-session").VoiceSession)({
@@ -2090,7 +2131,7 @@ function stop(message = "") {
 function listeningTip() {
   if (hands)
     return hands.armed
-      ? "OpenSky · Local wake word"
+      ? (hands.label || "OpenSky") + " · Local wake word"
       : "OpenSky · Local mic · " + serviceName(provider());
   if (live?.systemAudio)
     return "Opensky · Screen + microphone + system sound (read only)";
@@ -2104,6 +2145,8 @@ const ranHere = (request) =>
   !!request && (request.number !== undefined || isWorkflow(request.text));
 function finish(message, kind = "done") {
   clearThinkingBar();
+  if (hands && kind === "reply" && typeof message === "string")
+    hands.echo.remember(message);
   if (guard.unverified || guard.unverifiedClick) {
     kind = "notice";
     // It held the rest back, because the keys would have gone somewhere else.
@@ -3447,6 +3490,7 @@ function connect(reviewOnly = false) {
     reviewOnly,
     omni,
     omniReadOnly: omni && process.argv.includes("--omni-read-only"),
+    handsOmni: !!hands && omni,
     omniPreview:
       omni && process.argv.includes("--omni-preview")
         ? async (end) => {
@@ -3886,13 +3930,28 @@ ipcMain.handle("voice", async (event, automatic = false, trialId) => {
       voiceLab.stop();
   }
 });
-// Text-only transport in hands-free mode. Waiting for the name never opens
+// Waiting for the name or testing a phrase never opens
 // a provider or screen stream. The same checked run() path handles every turn.
 async function startHands(token) {
   if (provider() === "minicpm")
     throw Error("Choose a model that accepts text for hands-free mode.");
   if (!whisperLanguage(config.language))
     throw Error("Choose a language supported by local Whisper.");
+  const testing = wakeTrial;
+  const label =
+    testing ||
+    (config.wakeName ? wakeName(config.wakeName, spokenStop) : undefined);
+  const destination = () =>
+    JSON.stringify([
+      provider(),
+      config.customBaseUrl,
+      modelSettings(config, providerEnv)[provider()],
+      config.language,
+      config.voice,
+    ]);
+  const target = destination();
+  const omni = omniEnabled();
+  const destinationLabel = omni ? "Local Omni" : serviceName(provider());
   const controller = (startingHands = new AbortController());
   watchEscape();
   try {
@@ -3903,7 +3962,9 @@ async function startHands(token) {
   }
   clearTimeout(idleTimer);
   const { Room, wave } = require("./speech");
-  const room = new Room();
+  const room = new Room(10);
+  const encode = (parts) =>
+    wave(Buffer.concat(parts.map((part) => Buffer.from(part))), 16000);
   function detach() {
     const previous = live;
     live = null;
@@ -3922,17 +3983,35 @@ async function startHands(token) {
   function indicate(armed) {
     presence?.setToolTip(listeningTip());
     presence?.refresh();
-    ui("hands", armed ? "OpenSky" : serviceName(provider()));
+    ui("hands", {
+      armed,
+      label: armed ? label || "OpenSky" : destinationLabel,
+    });
     ui("listening");
   }
   detach();
   voice = true;
+  wakeTrial = undefined;
   hands = new (require("./hands-free").HandsFree)(
     {
+      label,
+      testing,
+      current: () => target === destination(),
+      testResult: (matched) => {
+        stop();
+        testedName = matched ? testing : undefined;
+        end(
+          "reply",
+          matched
+            ? "Name recognized. Type /wake-save to keep it or /wake-reset to clear it."
+            : "Name not recognized. Try /wake-name again.",
+        );
+      },
+      localReady: (signal) => ready("whisper", fetch, signal),
       loud: (bytes) => room.loud(Buffer.from(bytes), true),
       recognize: (parts, signal) =>
         transcribe(
-          wave(Buffer.concat(parts.map((part) => Buffer.from(part))), 16000),
+          encode(parts),
           fetch,
           signal,
           languageCode(config.language),
@@ -3953,10 +4032,15 @@ async function startHands(token) {
         detach();
         indicate(hands.armed);
       },
-      offline: () => {
-        status("Reconnecting… No automatic replay.");
+      offline: (kind) => {
+        status(
+          kind === "speech"
+            ? "Local speech offline. Use Stop or Esc."
+            : "Reconnecting… No automatic replay.",
+        );
       },
-      reconnect: async () => {
+      reconnect: async (signal) => {
+        signal.throwIfAborted();
         const client = connect();
         if (provider() === "api" && client.ws?.readyState === 0) {
           await new Promise((resolve, reject) => {
@@ -3976,7 +4060,7 @@ async function startHands(token) {
           await client.ready;
         if (client !== live || client.closed) throw Error("Connection closed.");
       },
-      command: (text) => {
+      command: (text, parts) => {
         if (
           !text ||
           text.startsWith("/") ||
@@ -3989,10 +4073,16 @@ async function startHands(token) {
           return;
         }
         rememberRequest(text);
-        void run(text, request.number);
+        void run(
+          text,
+          request.number,
+          undefined,
+          undefined,
+          omni && parts ? encode(parts) : undefined,
+        );
       },
     },
-    handsMode,
+    testing ? "wake" : handsMode,
   );
   indicate(hands.armed);
   return {
@@ -4000,7 +4090,9 @@ async function startHands(token) {
     capture: false,
     hands: true,
     armed: hands.armed,
-    destination: serviceName(provider()),
+    testing: !!testing,
+    wakeLabel: label || "OpenSky",
+    destination: destinationLabel,
   };
 }
 async function startListening(requested, automatic) {
@@ -4022,8 +4114,8 @@ async function startListening(requested, automatic) {
     );
   if (process.argv.includes("--system-audio") && !systemEnabled())
     throw Error("System sound requires Windows and --omni-local.");
-  if (handsMode && (omniEnabled() || systemEnabled()))
-    throw Error("Use microphone only. Turn off Omni and system audio.");
+  if (handsMode && systemEnabled())
+    throw Error("Use microphone only. Turn off system audio.");
   if (omniEnabled() && automatic) return;
   if (!hearsDirectly() && !whisperLanguage(config.language))
     throw Error(
@@ -4108,7 +4200,7 @@ async function startListening(requested, automatic) {
 // Prepare the local CLI during typing. No microphone, frames or prompt are sent.
 ipcMain.on("warm", () => {
   if (chats.open) return;
-  if (lesson || waylandOnly || hands || startingHands) return;
+  if (lesson || waylandOnly || handsMode) return;
   // Stop ended the reader that tells where keys go. Starting it reads nothing.
   guard.access.warm?.();
   if (!configured() || provider() !== "chatgpt" || live || busy || voice)
@@ -4456,6 +4548,9 @@ ipcMain.on("command", (event, input, editor) => {
   if (chats.open) return;
   if (!fromBar(event) || typeof input !== "string") return;
   if (!input.trim()) return;
+  if (/^\/wake-(name|save|reset)(?:\s|$)/u.test(input.trim()))
+    return manageWake(input.trim());
+  if (hands?.host.testing || hands?.recovering || startingHands) return;
   if (input.trim() === "/chats" && editor === undefined) return openChats();
   if (tasks && /^\/review-task(?:\s|$)/iu.test(input.trim())) {
     if (
@@ -4568,7 +4663,8 @@ ipcMain.on("command", (event, input, editor) => {
     if (hands.recovering || reviewing()) return;
     hands.editing = false;
     hands.clear();
-    if (hands.armed) hands.accept("OpenSky");
+    if (hands.armed) hands.activate();
+    if (hands.armed) return;
   }
   rememberRequest(input);
   return run(input, request.number);
@@ -4619,7 +4715,7 @@ ipcMain.on("next", (event, act, updateRequest) => {
     !busy
   ) {
     hands.clear();
-    return hands.accept("OpenSky");
+    return hands.activate();
   }
   if (
     hands &&
@@ -4633,8 +4729,10 @@ ipcMain.on("next", (event, act, updateRequest) => {
     } else hands.editing = act === "voice-edit";
     return;
   }
+  if (act === "voice-online" && fromBar(event)) return hands?.online();
   if (act === "listen") return ui("listen");
   if (act !== "retry" && act !== "carry") return;
+  if (hands?.armed || hands?.recovering || hands?.host.testing) return;
   // A stale retry for a local lesson must not reopen the microphone.
   if (lesson || request === null || request?.reviewTask) return;
   // A live conversation has no words to repeat.
@@ -4669,7 +4767,7 @@ ipcMain.on("next", (event, act, updateRequest) => {
     number,
   );
 });
-async function run(input, command, localPlan, review) {
+async function run(input, command, localPlan, review, micAudio) {
   if (desktopCommand(input))
     return end("note", tr("Type computer commands in the bar."));
   if (windowOnly.active && !windowOnly.pin) {
@@ -4689,6 +4787,15 @@ async function run(input, command, localPlan, review) {
         : { action: "numbers", command };
   const target = !step && pointTarget(input, config.language);
   const saved = !review && !localPlan && isWorkflow(input);
+  if (
+    hands &&
+    omniEnabled() &&
+    process.argv.includes("--omni-read-only") &&
+    (step || saved || target)
+  ) {
+    request = null;
+    return finish("Read only. No action ran.", "note");
+  }
   // File operations stay local on GNOME. Replay still requests sharing.
   const localWorkflow = driver.gnome && saved && managesWorkflows(input);
   if (!saved && !step && !configured() && !target) {
@@ -4868,7 +4975,9 @@ async function run(input, command, localPlan, review) {
       const request =
         memory && !lesson && !voice
           ? memory.ask(client, input, targets.get(client))
-          : client.ask(input);
+          : micAudio && hands && client.omni && omniEnabled()
+            ? client.ask(input, micAudio)
+            : client.ask(input);
       // Realtime starts its own epoch synchronously inside ask().
       const requestEpoch = epoch;
       await request.catch((e) => {

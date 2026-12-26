@@ -1364,3 +1364,35 @@ for (const permitted of [true, false]) {
     },
   );
 }
+test("R5: standby displays the custom name and a device identity change ends capture", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let id = "device-a";
+  const track = {
+    stop() {},
+    readyState: "live",
+    getSettings: () => ({ deviceId: id }),
+  };
+  const { get, submit, sent, ui } = loadBar({
+    invoke: async () => ({
+      hands: true,
+      armed: true,
+      wakeLabel: "سما",
+      captureId: 8,
+      capture: false,
+      rate: 16000,
+    }),
+    getUserMedia: async () => ({
+      getTracks: () => [track],
+      getAudioTracks: () => [track],
+    }),
+  });
+  await submit();
+  assert.equal(get("words").textContent, "سما");
+  ui("hands", { armed: false, label: "Local Omni" });
+  ui("listening");
+  assert.equal(get("words").textContent, "Local Omni");
+  id = "device-b";
+  t.mock.timers.tick(5000);
+  assert.deepEqual(sent.at(-1), ["stop", "microphone", 8]);
+  ui("reset");
+});

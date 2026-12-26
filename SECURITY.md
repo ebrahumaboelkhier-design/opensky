@@ -392,7 +392,7 @@ ambient speech in standby**, through the packaged server or the configured
 loopback port. Use only a trusted local server. Voice activity detection,
 a bounded in-memory clip (up to 30 seconds) and a pending follow-up do
 not create an audio archive. Standby does not initiate model calls or
-screen capture. Recognition errors stop capture without remote fallback.
+screen capture. Recognition failures never enable remote fallback. R5 can probe local speech health while capture stays open.
 Only the text following a recognized prefix, or subsequent active commands,
 enter the checked request path. Screen and tool permissions still apply.
 
@@ -402,5 +402,22 @@ triggering recognition. Prefer one-shot mode or disable listening in
 shared spaces. The review channel remains isolated. A wake event cannot
 approve anything. During editing speech cannot submit a command.
 Stop aborts recognition and retries. Recovery discards the interrupted
-turn, queued audio and screen state. No new credentials, persistent
-preferences, external speech endpoints or dependencies are introduced.
+turn, queued audio and screen state. R5 adds one optional local preference for the wake name. No new credentials, external speech endpoints or dependencies are introduced.
+
+### R5 wake names and local Omni
+
+The wake test is local. Only a successful match followed by typed
+`/wake-save` writes the label as `wakeName` in preferences.json.
+`/wake-reset` removes it. No voiceprint is saved. Up to 512 characters
+of a reply can be held in session memory for echo comparison. Matching
+is time limited and cannot authenticate the speaker.
+
+Combining hands-free mode with `--omni-local` opts into sharing eligible
+active clips with the selected numeric loopback custom gateway. Use only
+a trusted server. The local speech service still recognizes control words
+first. A clip that began in standby or contains a recognized wake prefix
+is ineligible for model audio. The stripped command can still be sent
+as text with a screen image under normal sharing checks. System audio is
+rejected. Read-only disables tools for eligible audio and text-only Omni
+requests. Stop cancels recovery and discards buffered input. A health
+probe does not send the failed recording again.

@@ -204,7 +204,10 @@ class ChatCompletions {
             ),
           }
         : null;
-    const readOnly = !!(clip && (this.systemAudio || this.omniReadOnly));
+    const readOnly = !!(
+      (clip && this.systemAudio) ||
+      ((clip || this.handsOmni) && this.omniReadOnly)
+    );
     const { label } = this.constructor;
     const turn = pending?.controller ?? new AbortController();
     this.turn = turn;

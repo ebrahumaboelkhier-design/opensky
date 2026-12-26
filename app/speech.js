@@ -31,6 +31,10 @@ function isLoud(data) {
 // no request ever seems to end. Speech always has gaps, so the quietest moments
 // of the last three seconds are the room itself.
 class Room {
+  constructor(interval = 1) {
+    this.interval = interval;
+    this.untilUpdate = 0;
+  }
   levels = [];
   floor = 0;
   limit = audible;
@@ -42,7 +46,10 @@ class Room {
     this.levels.push(level);
     if (this.levels.length > 150) {
       this.levels.shift();
-      this.floor = this.levels.toSorted((a, b) => a - b)[7];
+      if (this.untilUpdate-- <= 0) {
+        this.floor = this.levels.toSorted((a, b) => a - b)[7];
+        this.untilUpdate = this.interval - 1;
+      }
       // Three times the room, but never more than clear speech, or nobody
       // could make a spoken “stop” heard. A room that is about as loud as
       // clear speech needs a little more than itself, or no request would end.
@@ -55,7 +62,9 @@ class Room {
       );
     }
     const { limit } = this;
-    return (limitPeaks ? power(data, limit * 4 ** 2) : level) > limit;
+    return (
+      level > limit && (!limitPeaks || power(data, limit * 4 ** 2) > limit)
+    );
   }
 }
 function noTranscript(client, pending) {
