@@ -1,3 +1,5 @@
+let handsLabel = "",
+  wakeArmed = false;
 const $ = (id) => document.getElementById(id);
 const input = $("prompt");
 const panel = $("bar");
@@ -128,7 +130,7 @@ function refresh() {
     ? "المحادثات"
     : "Chats";
   $("chats").setAttribute("aria-label", $("chats").title);
-  $("gear").hidden = !idle || !!prefs?.wayland;
+  $("gear").hidden = !!handsLabel || !idle || !!prefs?.wayland;
   const open = !$("settings").hidden;
   $("gear").replaceChildren(draw(open ? "close" : "gear"));
   $("gear").title =
@@ -146,6 +148,13 @@ function refresh() {
     running || recording || ["paused", "done"].includes(mode)
       ? true
       : voiceOff && !typed;
+  if (
+    voice &&
+    handsLabel &&
+    !busy &&
+    ((wakeArmed && mode === "listening") || (idle && typed))
+  )
+    $("go").hidden = false;
   $("go").classList.toggle("mic", !typed);
   $("go").classList.toggle("stop", typed);
   $("go").replaceChildren(draw(typed ? "send" : "mic"));
@@ -159,7 +168,7 @@ function show(next, text = "") {
   clearTimeout(doneTimer);
   clearInterval(recordTimer);
   mode = next;
-  said = text;
+  said = text || (next === "listening" ? handsLabel : "");
   hint = "";
   if (!["idle", "listening"].includes(next)) closeSheet();
   announce(next === "listening" ? tr("Listening") : text);
@@ -359,6 +368,7 @@ panel.onmouseleave = () => {
   refresh();
 };
 input.oninput = () => {
+  if (handsLabel) sky.send("next", input.value ? "voice-edit" : "voice-resume");
   refresh();
   if (!lesson && !prefs?.wayland && input.value.length === 1) sky.send("warm");
 };
@@ -392,6 +402,8 @@ function releaseDisplay() {
   current?.getTracks().forEach((t) => t.stop());
 }
 function reset() {
+  handsLabel = "";
+  wakeArmed = false;
   version++;
   fastSession = null;
   releaseDisplay();
@@ -411,9 +423,23 @@ async function startVoice(automatic, trialId) {
   fastSession = session.motion ? session : null;
   if (fastSession && display) releaseDisplay();
   voice = true;
+  wakeArmed = !!session.armed;
+  handsLabel = session.hands
+    ? wakeArmed
+      ? "OpenSky"
+      : session.destination
+    : "";
   show("listening");
+  return attachMicrophone(session, v);
+}
+async function attachMicrophone(session, v, deviceId) {
   const mic = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    audio: {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+    },
   });
   if (v !== version) {
     mic.getTracks().forEach((t) => t.stop());
@@ -429,25 +455,61 @@ async function startVoice(automatic, trialId) {
   }
   const track = mic.getAudioTracks()[0];
   if (!track || track.readyState === "ended") return audioFailed();
+  if (deviceId && track.getSettings?.().deviceId !== deviceId)
+    return audioFailed();
   track.onended = audioFailed;
+  let retired = false;
+  async function restore() {
+    const id = track.getSettings?.().deviceId;
+    if (
+      !session.hands ||
+      deviceId ||
+      !id ||
+      ["default", "communications"].includes(id) ||
+      track.readyState !== "live"
+    )
+      return audioFailed();
+    retired = true;
+    sky.send("next", "voice-stall");
+    show("working", tr("Starting voice…"));
+    try {
+      const permission = await navigator.permissions.query({
+        name: "microphone",
+      });
+      if (v !== version) return;
+      if (permission.state !== "granted" || track.readyState !== "live")
+        return audioFailed();
+      track.onended = null;
+      mic.getTracks().forEach((t) => t.stop());
+      await context.close();
+      if (v !== version) return;
+      audioReady = false;
+      await attachMicrophone(session, v, id);
+      if (v === version) show("listening");
+    } catch {
+      audioFailed();
+    }
+  }
   // Even complete silence produces a block every 20 ms. Start the deadline
   // after permission is granted, and avoid scheduling a timer per block.
   let lastBlock = performance.now();
   function checkAudio() {
     if (v !== version) return;
     const remaining = 5000 - (performance.now() - lastBlock);
-    if (remaining <= 0) return audioFailed();
+    if (remaining <= 0) return restore();
     audioTimer = setTimeout(checkAudio, remaining);
   }
   checkAudio();
   const rate = session.rate || 24000;
   context = new AudioContext({ sampleRate: rate });
   await context.audioWorklet.addModule("audio.js");
-  if (v !== version) return;
+  if (retired || v !== version) return;
   const processor = new AudioWorkletNode(context, "pcm");
-  processor.onprocessorerror = audioFailed;
+  processor.onprocessorerror = () => {
+    if (!retired) audioFailed();
+  };
   processor.port.onmessage = ({ data }) => {
-    if (!voice || v !== version) return;
+    if (retired || !voice || v !== version) return;
     if (data?.byteLength !== rate / 25) return audioFailed();
     lastBlock = performance.now();
     if (!audioReady) {
@@ -491,6 +553,7 @@ $("command").onsubmit = async (e) => {
     }
     refresh();
   } else if (lesson || prefs?.wayland || prefs?.voice === false) return;
+  else if (voice && wakeArmed) sky.send("next", "wake");
   else if (voice) sky.send("stop");
   else await beginVoice();
 };
@@ -542,13 +605,17 @@ async function listenOnOpen() {
 // Typing instead of speaking goes into the bar and stops listening.
 function typeInstead(e) {
   const paused = mode === "paused";
-  if (!waiting && !paused && !(mode === "listening" && !said)) return;
+  if (!waiting && !paused && !(mode === "listening" && (!said || handsLabel)))
+    return;
   if (e.metaKey || e.ctrlKey || e.altKey || [...e.key].length !== 1) return;
   if (e.key === " " && e.target.closest?.("button")) return;
   e.preventDefault();
   if (paused) show("idle");
   // After a pause the microphone can still be on.
-  if (!paused || voice) {
+  if (handsLabel && !busy) {
+    sky.send("next", "voice-edit");
+    show("idle");
+  } else if (!paused || voice) {
     reset();
     sky.send("stop");
   }
@@ -593,6 +660,7 @@ document.onkeydown = (e) => {
     return sky.send("next", e.shiftKey ? "practice:last" : "practice");
   }
   if (e.key !== "Escape") return typeInstead(e);
+  if (handsLabel) return sky.send("stop");
   if (!$("settings").hidden) settingsBack();
   else if (lesson) sky.send("stop");
   else if (!$("sheet").hidden) {
@@ -919,6 +987,12 @@ sky.on("ui", async (name, data) => {
       if (mode === "waiting" || mode === "recording") break;
       if (voice) waiting = false;
       show("working", data);
+      break;
+    case "hands":
+      if (voice) {
+        handsLabel = data;
+        wakeArmed = data === "OpenSky";
+      }
       break;
     case "listening":
       if (voice) show("listening");

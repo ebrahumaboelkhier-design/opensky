@@ -252,12 +252,21 @@ const volatileStore = {
     sessionPlan = value;
   },
 };
-const voiceLab = process.argv.includes("--voice-session-lab")
-  ? new (require("./voice-session").VoiceSession)({
-      onEvent: ({ state, generation, at }) =>
-        console.info("Voice session", state, generation, at),
-    })
-  : null;
+const handsMode = process.argv.includes("--wake-once")
+  ? "once"
+  : process.argv.includes("--wake-word")
+    ? "wake"
+    : process.argv.includes("--continuous-voice")
+      ? "continuous"
+      : null;
+let hands, startingHands;
+const voiceLab =
+  handsMode || process.argv.includes("--voice-session-lab")
+    ? new (require("./voice-session").VoiceSession)({
+        onEvent: ({ state, generation, at }) =>
+          console.info("Voice session", state, generation, at),
+      })
+    : null;
 const earlyActions = process.argv.includes("--early-actions");
 const motionEnabled =
   earlyActions ||
@@ -758,6 +767,7 @@ const guard = new Guard({
         },
         onStop: () => stop(),
         onVisible: (visible) => {
+          hands?.clear();
           ui("review", visible);
           visibility.review(visible);
         },
@@ -819,7 +829,7 @@ async function canHearAnswer(signal) {
 function listenForAnswer({ words, answer: reply, level }) {
   const language = languageCode(config.language);
   const heard = new Answer({
-    rate: live?.rate || 24000,
+    rate: hands ? 16000 : live?.rate || 24000,
     words,
     level,
     answer: reply,
@@ -1538,7 +1548,11 @@ function presenceState() {
     Object.assign(state, { kind: "warn", text: tr("Waiting for you") });
   else if (busy)
     Object.assign(state, { kind: "busy", text: doingNow || tr("Working") });
-  else if (voice) Object.assign(state, { kind: "busy", text: tr("Listening") });
+  else if (voice)
+    Object.assign(state, {
+      kind: "busy",
+      text: hands ? listeningTip() : tr("Listening"),
+    });
   else if (!config.onboarded)
     off("Setup isn’t finished", tr("Finish setup"), "setup");
   else if (config.voice !== false && ["settings", "restricted"].includes(mic)) {
@@ -2038,6 +2052,10 @@ function cancel({ keepWarm = true } = {}) {
   if (!numbers.active) clearOverlay();
 }
 function stop(message = "") {
+  startingHands?.abort();
+  startingHands = null;
+  hands?.close();
+  hands = null;
   voiceLab?.stop();
   const blocked = message && guard.blocked && guard.reason;
   windowOnly.clear();
@@ -2070,6 +2088,10 @@ function stop(message = "") {
   } else if (message) problem(message);
 }
 function listeningTip() {
+  if (hands)
+    return hands.armed
+      ? "OpenSky · Local wake word"
+      : "OpenSky · Local mic · " + serviceName(provider());
   if (live?.systemAudio)
     return "Opensky · Screen + microphone + system sound (read only)";
   if (live?.omni) return "Opensky · Local screen + microphone";
@@ -2123,6 +2145,7 @@ function finish(message, kind = "done") {
   if (holding === "interrupted") holding = "clicked";
   end(kind, message);
   ui("busy", false);
+  if (hands?.once && !hands.armed && !hands.recovering) hands.sleep();
   if (!voice) {
     if (!numbers.active) globalShortcut.unregister("Escape");
     releaseScreen();
@@ -3595,6 +3618,7 @@ function connect(reviewOnly = false) {
     },
     // A door or a cough isn't a request that went wrong.
     missed: (brief) =>
+      (!handsMode || client === live) &&
       finish(brief ? "" : tr("Didn’t catch that. Try again?"), "missed"),
     preview: () => visibility?.restore(),
     // Local models already request Stop immediately.
@@ -3605,8 +3629,26 @@ function connect(reviewOnly = false) {
       clearThinkingBar();
       return hide ?? showStop();
     },
-    error: stop,
+    error: (message) => {
+      if (handsMode && client !== live) return;
+      if (
+        hands?.once &&
+        !reviewing() &&
+        require("./hands-free").transient(originals.get(message) ?? message)
+      ) {
+        hands.sleep();
+        return end("note", tr(message));
+      }
+      if (
+        hands &&
+        !reviewing() &&
+        hands.recover(originals.get(message) ?? message)
+      )
+        return;
+      stop(message);
+    },
     status: (text) => {
+      if (handsMode && client !== live) return;
       if (text === "Listening…") {
         // New speech interrupts the previous task before it can finish and
         // return the bar. Restore it without taking the keyboard back.
@@ -3798,6 +3840,7 @@ ipcMain.on("audio", (event, bytes, captureId) => {
   if (!voice || (voiceLab && !voiceLab.accept(captureId, "mic", bytes))) return;
   // While a question is open, nothing said reaches the AI.
   if (reviewing()) answer?.audio(bytes);
+  else if (hands) hands.push(bytes);
   else live?.audio(bytes);
 });
 ipcMain.handle("voice", async (event, automatic = false, trialId) => {
@@ -3823,6 +3866,7 @@ ipcMain.handle("voice", async (event, automatic = false, trialId) => {
     }
     return { capture: false, rate: 16000 };
   }
+  if (handsMode && (automatic || busy || reviewing() || setup?.active)) return;
   const captureId = voiceLab?.begin();
   if (voiceLab && captureId === undefined) return;
   const requested = epoch;
@@ -3842,6 +3886,123 @@ ipcMain.handle("voice", async (event, automatic = false, trialId) => {
       voiceLab.stop();
   }
 });
+// Text-only transport in hands-free mode. Waiting for the name never opens
+// a provider or screen stream. The same checked run() path handles every turn.
+async function startHands(token) {
+  if (provider() === "minicpm")
+    throw Error("Choose a model that accepts text for hands-free mode.");
+  if (!whisperLanguage(config.language))
+    throw Error("Choose a language supported by local Whisper.");
+  const controller = (startingHands = new AbortController());
+  watchEscape();
+  try {
+    await ready("whisper", fetch, controller.signal);
+    if (token !== epoch || controller.signal.aborted) return;
+  } finally {
+    if (startingHands === controller) startingHands = null;
+  }
+  clearTimeout(idleTimer);
+  const { Room, wave } = require("./speech");
+  const room = new Room();
+  function detach() {
+    const previous = live;
+    live = null;
+    cancel({ keepWarm: false });
+    previous?.close();
+    pictures = [];
+    left = { pictures };
+    sharing.end();
+    busy = holding = false;
+    request = null;
+    numbers.clear();
+    visibility?.restore(false);
+    releaseScreen();
+    ui("busy", false);
+  }
+  function indicate(armed) {
+    presence?.setToolTip(listeningTip());
+    presence?.refresh();
+    ui("hands", armed ? "OpenSky" : serviceName(provider()));
+    ui("listening");
+  }
+  detach();
+  voice = true;
+  hands = new (require("./hands-free").HandsFree)(
+    {
+      loud: (bytes) => room.loud(Buffer.from(bytes), true),
+      recognize: (parts, signal) =>
+        transcribe(
+          wave(Buffer.concat(parts.map((part) => Buffer.from(part))), 16000),
+          fetch,
+          signal,
+          languageCode(config.language),
+          tr,
+        ),
+      stopWord: spokenStop,
+      stop: () => stop(),
+      fail: (error) => stop(error.message),
+      blocked: () =>
+        reviewing() ||
+        lesson ||
+        windowOnly.active ||
+        setup?.active ||
+        config.voice === false,
+      indicate,
+      detach,
+      interrupt: () => {
+        detach();
+        indicate(hands.armed);
+      },
+      offline: () => {
+        status("Reconnecting… No automatic replay.");
+      },
+      reconnect: async () => {
+        const client = connect();
+        if (provider() === "api" && client.ws?.readyState === 0) {
+          await new Promise((resolve, reject) => {
+            const closed = () => {
+              client.ws.off("open", opened);
+              reject(Error("Connection closed."));
+            };
+            const opened = () => {
+              client.ws.off("close", closed);
+              resolve();
+            };
+            client.ws.once("open", opened);
+            client.ws.once("close", closed);
+          });
+        } else if (isLive(provider())) await client.voiceReady?.();
+        else if (client.ready && typeof client.ready.then === "function")
+          await client.ready;
+        if (client !== live || client.closed) throw Error("Connection closed.");
+      },
+      command: (text) => {
+        if (
+          !text ||
+          text.startsWith("/") ||
+          learningCommand(text) ||
+          desktopCommand(text) ||
+          browserCommand(text)
+        ) {
+          end("note", tr("Type computer commands in the bar."));
+          if (hands.once) hands.sleep();
+          return;
+        }
+        rememberRequest(text);
+        void run(text, request.number);
+      },
+    },
+    handsMode,
+  );
+  indicate(hands.armed);
+  return {
+    rate: 16000,
+    capture: false,
+    hands: true,
+    armed: hands.armed,
+    destination: serviceName(provider()),
+  };
+}
 async function startListening(requested, automatic) {
   if (windowOnly.active) {
     if (!automatic)
@@ -3861,6 +4022,8 @@ async function startListening(requested, automatic) {
     );
   if (process.argv.includes("--system-audio") && !systemEnabled())
     throw Error("System sound requires Windows and --omni-local.");
+  if (handsMode && (omniEnabled() || systemEnabled()))
+    throw Error("Use microphone only. Turn off Omni and system audio.");
   if (omniEnabled() && automatic) return;
   if (!hearsDirectly() && !whisperLanguage(config.language))
     throw Error(
@@ -3876,6 +4039,7 @@ async function startListening(requested, automatic) {
   request = undefined;
   driver.beginInput?.();
   guard.access.warm?.();
+  if (handsMode) return startHands(requested);
   const client = connect();
   if (requested !== epoch) return;
   if (!client.speech?.recognize) numbers.clear();
@@ -3944,7 +4108,7 @@ async function startListening(requested, automatic) {
 // Prepare the local CLI during typing. No microphone, frames or prompt are sent.
 ipcMain.on("warm", () => {
   if (chats.open) return;
-  if (lesson || waylandOnly) return;
+  if (lesson || waylandOnly || hands || startingHands) return;
   // Stop ended the reader that tells where keys go. Starting it reads nothing.
   guard.access.warm?.();
   if (!configured() || provider() !== "chatgpt" || live || busy || voice)
@@ -4102,6 +4266,7 @@ async function runBrowser(command) {
             globalKeys,
             onStop: () => stop(),
             onVisible: (visible) => {
+              hands?.clear();
               ui("review", visible);
               visibility.review(visible);
             },
@@ -4399,6 +4564,12 @@ ipcMain.on("command", (event, input, editor) => {
     }
     return runBrowser(command);
   }
+  if (hands) {
+    if (hands.recovering || reviewing()) return;
+    hands.editing = false;
+    hands.clear();
+    if (hands.armed) hands.accept("OpenSky");
+  }
   rememberRequest(input);
   return run(input, request.number);
 });
@@ -4440,6 +4611,28 @@ ipcMain.on("next", (event, act, updateRequest) => {
     return;
   }
   if (act.startsWith("setup:")) return setup.open(act.slice(6));
+  if (
+    act === "wake" &&
+    fromBar(event) &&
+    hands?.armed &&
+    !reviewing() &&
+    !busy
+  ) {
+    hands.clear();
+    return hands.accept("OpenSky");
+  }
+  if (
+    hands &&
+    fromBar(event) &&
+    ["voice-edit", "voice-resume", "voice-stall"].includes(act)
+  ) {
+    hands.clear();
+    if (act === "voice-stall") {
+      if (!reviewing()) hands.sleep();
+      else stop();
+    } else hands.editing = act === "voice-edit";
+    return;
+  }
   if (act === "listen") return ui("listen");
   if (act !== "retry" && act !== "carry") return;
   // A stale retry for a local lesson must not reopen the microphone.
@@ -4713,6 +4906,8 @@ function windowFor(file, options) {
   return win;
 }
 function cleanup() {
+  hands?.close();
+  startingHands?.abort();
   chats.destroy();
   memory?.close();
   memory = undefined;
@@ -4746,6 +4941,13 @@ if (
   app.quit();
 else
   app.whenReady().then(() => {
+    if (handsMode) {
+      const suspend = () => {
+        if (hands || voiceLab.state !== "off") stop();
+      };
+      powerMonitor.on("lock-screen", suspend);
+      powerMonitor.on("suspend", suspend);
+    }
     startedAtLogin = login.launchedAtLogin();
     if (!waylandOnly) login.repair();
     const systemLanguages = app.getPreferredSystemLanguages();
@@ -4827,6 +5029,10 @@ else
         previous = undefined;
       });
     bar.on("focus", barFocused);
+    if (handsMode)
+      bar.webContents.on("render-process-gone", () => {
+        if (hands || startingHands) stop();
+      });
     if (linux && !waylandOnly)
       bar.on("show", () => {
         position();
@@ -4893,6 +5099,12 @@ else
     const toggle = () => {
       if (!bar.isVisible() && setup?.pressed()) return;
       if (bar.isVisible() && bar.isFocused()) {
+        if (hands && presence?.tray && !busy && !reviewing()) {
+          presence.setToolTip(listeningTip());
+          presence.refresh();
+          hideBar();
+          return;
+        }
         stop();
         hideBar();
       } else {

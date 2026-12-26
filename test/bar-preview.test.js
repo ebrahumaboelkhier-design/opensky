@@ -92,6 +92,7 @@ function loadBar(options = {}) {
       observe() {}
     },
     navigator: {
+      permissions: options.permissions,
       mediaDevices: {
         getUserMedia: options.getUserMedia || (async () => stream),
         getDisplayMedia: options.getDisplayMedia || (async () => stream),
@@ -1296,3 +1297,70 @@ test("R3: renderer tags PCM for the negotiated capture only", async () => {
   assert.deepEqual(sent, [["audio", data, 17]]);
   processors[0].onprocessorerror();
 });
+test("R4: manual wake and typing share the live microphone and Stop stays reachable", async () => {
+  const { submit, processors, get, key, sent, ui } = loadBar({
+    invoke: async () => ({
+      rate: 16000,
+      capture: false,
+      captureId: 2,
+      hands: true,
+      armed: true,
+    }),
+  });
+  await submit();
+  assert.equal(get("go").hidden, false);
+  await submit();
+  assert.deepEqual(sent.at(-1), ["next", "wake"]);
+  ui("hands", "ChatGPT");
+  ui("listening");
+  key({ key: "x", target: get("prompt"), preventDefault() {} });
+  assert.equal(get("stop").hidden, false);
+  await submit();
+  assert.deepEqual(sent.at(-1), ["command", "x"]);
+  assert.equal(processors.length, 1);
+  assert.ok(!sent.some((x) => x[0] === "stop"));
+  ui("reset");
+});
+for (const permitted of [true, false]) {
+  test(
+    "R4: stalled worklet checks existing device permission " + permitted,
+    async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+      const constraints = [];
+      const { submit, ui, sent, processors } = loadBar({
+        permissions: {
+          query: async () => ({ state: permitted ? "granted" : "denied" }),
+        },
+        invoke: async () => ({
+          hands: true,
+          armed: true,
+          rate: 16000,
+          capture: false,
+          captureId: 7,
+        }),
+        getUserMedia: async (c) => {
+          constraints.push(c);
+          const track = {
+            stop() {},
+            readyState: "live",
+            getSettings: () => ({ deviceId: "mic-1" }),
+          };
+          return { getTracks: () => [track], getAudioTracks: () => [track] };
+        },
+      });
+      await submit();
+      t.mock.timers.tick(5001);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(constraints.length, permitted ? 2 : 1);
+      if (permitted) {
+        assert.equal(constraints[1].audio.deviceId.exact, "mic-1");
+        const data = new ArrayBuffer(640);
+        for (const processor of processors) processor.port.onmessage({ data });
+        assert.equal(sent.filter((x) => x[0] === "audio").length, 1);
+        t.mock.timers.tick(5001);
+      }
+      assert.deepEqual(sent.at(-1), ["stop", "microphone", 7]);
+      ui("reset");
+    },
+  );
+}

@@ -1459,3 +1459,48 @@ The ordinary mic button, Stop and permission checks still apply. No keyword
 model is included. Waiting for a name is only exercised by synthetic tests.
 
 See [voice-session.js](app/voice-session.js) and [tests](test/voice-session.test.js).
+
+## Hands-free desktop preview (F04 R4)
+
+After configuring a text-capable provider and local Whisper, launch with
+one of these switches and **press the microphone once**. Opening the bar
+or launching at login does not arm this mode. Omit all three switches
+and restart for the normal voice path.
+
+| Launch | After pressing the microphone |
+| --- | --- |
+| `npm start -- . --continuous-voice` | Follow-up requests without repeating a name. |
+| `npm start -- . --wake-word` | Wait for “OpenSky” or “أوبن سكاي”, then stay active. |
+| `npm start -- . --wake-once` | After a completed turn, release the provider and screen and wait for the name again. |
+
+These modes override VOICE-3, VOICE-8 and VOICE-10 as follows. The bar shows
+OpenSky in local standby and the destination in active listening. Press
+the mic in standby or say “OpenSky, describe this”. A separate command
+after the name works too. A name alone during work does not interrupt.
+The focused-bar shortcut can hide the idle bar while the tray has Stop.
+Full dismissal, lock/suspend events, revoked access or Stop end the session.
+
+- “Wait”, “استنى” and “الغي المهمة” interrupt work and keep listening.
+  “لا قصدي …” starts a replacement. Completed effects remain in place.
+- “ارجع لوضع الانتظار” or “standby” releases the client and waits locally.
+  “وقف”, “Stop”, Escape and the Stop button end capture. Start manually again.
+- Voice is transcribed locally after a pause. No raw audio goes to the AI.
+  This path uses final text and the normal command checks. Direct Omni audio,
+  MiniCPM captions, system audio and speculative early execution are outside
+  this mode. Use the ordinary voice path for those features.
+- A five-second stall allows one repair with granted permission and an exact
+  live device ID. Repair returns to name standby. A missing or ended track,
+  a different device or a second failure requires manual restart.
+- Recognized transient errors cancel the turn. Reconnection uses the same
+  provider, with backoff and a two-minute probe interval after six failures.
+  HTTP clients establish their next connection on the next explicit request.
+  One-shot mode returns to local standby on transport loss. Check the result
+  of interrupted work before asking again. Nothing is automatically replayed.
+
+The [controller](app/hands-free.js) takes injected audio, recognition, UI
+and transport adapters. It has no Electron dependency. Mobile lifecycle,
+permissions and platform-specific microphone adapters remain separate work.
+See [controller tests](test/hands-free.test.js), [main-process tests](test/typed-command.test.js)
+and [renderer tests](test/bar-preview.test.js). Before release measure real
+wake accuracy, echo, false triggers, idle power, Bluetooth changes, locked
+sessions and live outages on each supported system.

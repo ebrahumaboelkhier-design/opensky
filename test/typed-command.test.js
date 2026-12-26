@@ -29,6 +29,11 @@ function loadCommand(t, Client, driver = {}, cursor, options = {}) {
     bounds: { x: 0, y: 0, width: 1000, height: 800 },
     scaleFactor: 1,
   };
+  if (options.localSpeech)
+    stub("../app/local-services", {
+      ...require("../app/local-services"),
+      ...options.localSpeech,
+    });
   stub("electron", {
     ipcMain,
     nativeImage: options.nativeImage,
@@ -200,7 +205,7 @@ function loadCommand(t, Client, driver = {}, cursor, options = {}) {
       ? Object.create(process, {
           argv: {
             value: options.voiceLab
-              ? [...process.argv, "--voice-session-lab"]
+              ? [...process.argv, options.voiceFlag ?? "--voice-session-lab"]
               : options.parallel
                 ? [...process.argv, "--parallel-tasks"]
                 : process.argv,
@@ -1686,3 +1691,168 @@ test("R3: active lab capture keeps the warm client after idle", async (t) => {
   assert.deepEqual(counts, { opens: 1, closes: 0, turns: 100 });
   bar.stop();
 });
+
+function handsBar(t, voiceFlag, localSpeech = {}) {
+  const calls = [],
+    clients = [];
+  let words = "";
+  class Provider {
+    constructor(_, callbacks) {
+      Object.assign(this, callbacks);
+      clients.push(this);
+    }
+    interrupt() {
+      this.cancel();
+    }
+    close() {
+      this.closed = true;
+    }
+    async ask(input) {
+      calls.push(input);
+      this.done("Result");
+    }
+    audio() {
+      throw Error("Provider received microphone audio");
+    }
+  }
+  const bar = loadCommand(t, Provider, {}, () => ({ x: 0, y: 0 }), {
+    voiceFlag,
+    voiceLab: true,
+    localSpeech: {
+      ready: async () => {},
+      transcribe: async () => words,
+      ...localSpeech,
+    },
+  });
+  t.after(() => bar.stop());
+  async function speak(id, text) {
+    words = text;
+    for (let i = 0; i < 32; i++)
+      bar.pcm(new Int16Array(320).fill(i < 8 ? 2400 : 0).buffer, id);
+    await tick();
+    await tick();
+  }
+  return { bar, calls, clients, speak };
+}
+test("R4: local wake discards ambient speech, keeps inline command and 100 turns", async (t) => {
+  const { bar, calls, clients, speak } = handsBar(t, "--wake-word");
+  const session = await bar.listen();
+  assert.equal(session?.armed, true);
+  assert.equal(session.capture, false);
+  const id = session.captureId;
+  await speak(id, "talk about OpenSky");
+  assert.equal(clients.length, 0);
+  await speak(id, "أوبن سكاي، سؤال جديد");
+  assert.deepEqual(calls, ["سؤال جديد"]);
+  for (let i = 0; i < 100; i++) await speak(id, "question " + i);
+  assert.equal(calls.length, 101);
+  assert.equal(clients.length, 1);
+  await speak(id, "استنى");
+  assert.equal(clients[0].closed, true);
+  await speak(id, "لا قصدي سؤال تاني");
+  assert.equal(calls.at(-1), "سؤال تاني");
+  await speak(id, "ارجع لوضع الانتظار");
+  await speak(id, "ignore");
+  assert.equal(calls.length, 102);
+  await speak(id, "OpenSky");
+  await speak(id, "another question");
+  assert.equal(calls.length, 103);
+  await speak(id, "وقف");
+  await speak(id, "OpenSky ignore");
+  assert.equal(calls.length, 103);
+  assert.equal(clients.at(-1).closed, true);
+});
+test("R4: one-shot returns to local standby and closes provider after reply", async (t) => {
+  const { bar, calls, speak, clients } = handsBar(t, "--wake-once");
+  const { captureId: id } = await bar.listen();
+  await speak(id, "Open Sky, describe this");
+  await speak(id, "ignore");
+  await speak(id, "Hey OpenSky question");
+  assert.deepEqual(calls, ["describe this", "question"]);
+  assert.ok(clients.every((c) => c.closed));
+});
+test("R4: reconnect ignores stale failures and never replays interrupted input", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { bar, calls, speak, clients } = handsBar(t, "--continuous-voice");
+  const { captureId: id } = await bar.listen();
+  await speak(id, "first question");
+  clients[0].error("Lost the connection to Codex.");
+  assert.equal(clients[0].closed, true);
+  await speak(id, "not queued");
+  t.mock.timers.tick(500);
+  await tick();
+  assert.equal(clients.length, 2);
+  clients[0].error("late");
+  await speak(id, "new question");
+  assert.deepEqual(calls, ["first question", "new question"]);
+  clients[1].error("Connection reset");
+  await speak(id, "وقف");
+  t.mock.timers.tick(5000);
+  assert.equal(clients.length, 2);
+});
+test("R4: local ASR startup fails closed and never opens provider", async (t) => {
+  const { bar, clients } = handsBar(t, "--wake-word", {
+    ready: async () => {
+      throw Error("Local speech unavailable");
+    },
+  });
+  assert.equal(await bar.listen(), undefined);
+  assert.equal(clients.length, 0);
+});
+
+test(
+  "R4: PCM crosses the real local Whisper HTTP adapter, only post-wake text reaches provider",
+  { timeout: 5000 },
+  async (t) => {
+    const { once } = require("node:events");
+    const { ready, transcribe } = require("../app/local-services");
+    const original = process.env.OPENSKY_WHISPER_PORT;
+    const requests = [];
+    const done = Promise.withResolvers();
+    const server = require("node:http").createServer(async (req, res) => {
+      const parts = [];
+      for await (const part of req) parts.push(part);
+      requests.push({ path: req.url, body: Buffer.concat(parts) });
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify(
+          req.url === "/health"
+            ? { status: "ok" }
+            : { text: "OpenSky, check this." },
+        ),
+      );
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    process.env.OPENSKY_WHISPER_PORT = String(server.address().port);
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+      if (original === undefined) delete process.env.OPENSKY_WHISPER_PORT;
+      else process.env.OPENSKY_WHISPER_PORT = original;
+    });
+    const { bar, speak, calls } = handsBar(t, "--wake-word", {
+      ready,
+      transcribe: async (...args) => {
+        const text = await transcribe(...args);
+        done.resolve();
+        return text;
+      },
+    });
+    const session = await bar.listen();
+    await speak(session.captureId, "");
+    await done.promise;
+    await tick();
+    await tick();
+    assert.deepEqual(
+      requests.map((r) => r.path),
+      ["/health", "/inference"],
+    );
+    const body = requests[1].body,
+      offset = body.indexOf("RIFF");
+    assert.ok(offset >= 0);
+    assert.equal(body.readUInt32LE(offset + 24), 16000);
+    assert.equal(body.readUInt16LE(offset + 22), 1);
+    assert.deepEqual(calls, ["check this"]);
+  },
+);

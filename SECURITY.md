@@ -383,3 +383,24 @@ permissions. The bar tags ordinary microphone blocks and track failures with
 the generation returned at startup. The generation is a freshness check,
 not proof of speaker identity. A local wake indication cannot approve input.
 Omit the switch to disable the lab.
+
+### Hands-free switches (F04 R4)
+
+Enabling --continuous-voice, --wake-word or --wake-once requires manual
+mic activation. The local Whisper service receives speech **including
+ambient speech in standby**, through the packaged server or the configured
+loopback port. Use only a trusted local server. Voice activity detection,
+a bounded in-memory clip (up to 30 seconds) and a pending follow-up do
+not create an audio archive. Standby does not initiate model calls or
+screen capture. Recognition errors stop capture without remote fallback.
+Only the text following a recognized prefix, or subsequent active commands,
+enter the checked request path. Screen and tool permissions still apply.
+
+A wake phrase is not authentication. Echo cancellation and excluding
+system audio cannot prevent a nearby person, speaker or video from
+triggering recognition. Prefer one-shot mode or disable listening in
+shared spaces. The review channel remains isolated. A wake event cannot
+approve anything. During editing speech cannot submit a command.
+Stop aborts recognition and retries. Recovery discards the interrupted
+turn, queued audio and screen state. No new credentials, persistent
+preferences, external speech endpoints or dependencies are introduced.

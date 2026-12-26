@@ -1,0 +1,185 @@
+// Host supplies local recognition, cancellation, transport and UI. No Electron,
+// files or provider audio here. One input frame is 20 ms mono PCM16 at 16 kHz.
+const name =
+  /^(?:hey\s+|يا\s+)?(?:open\s*sky|[اأآ]و?بن\s*سكا[يى])(?=$|[\s،,.!?:؟])(?:[\s،,.!?:؟]*)/iu;
+function parse(text, armed, stop) {
+  const line = text.trim().normalize("NFC");
+  const hit = line.match(name);
+  const rest = line.slice(hit?.[0].length ?? 0);
+  const control = rest
+    .replace(/[\u064b-\u0652ـ]/gu, "")
+    .replace(/[.!?؟،]+$/u, "")
+    .trim();
+  if (
+    stop(control) ||
+    /^(وقف|توقف|اقفل المايك|stop listening)$/iu.test(control)
+  )
+    return { kind: "stop" };
+  if (armed && !hit) return;
+  if (!control) return hit ? { kind: "wake" } : undefined;
+  if (/^(standby|go to sleep|ارجع لوضع الانتظار|وضع الانتظار)$/iu.test(control))
+    return { kind: "standby" };
+  if (
+    /^(pause|wait|cancel|cancel task|استنى|استني|انتظر|الغي المهمة|ألغي المهمة|إلغاء المهمة)$/iu.test(
+      control,
+    )
+  )
+    return { kind: "pause" };
+  const correction = rest.replace(
+    /^(?:لا[،,]?\s+قصدي|no[،,]?\s+i mean)(?:[،, ]+|$)/iu,
+    "",
+  );
+  return {
+    kind: "command",
+    text: correction.trim(),
+    correct: correction !== rest,
+  };
+}
+function transient(message) {
+  return (
+    typeof message === "string" &&
+    !/key|auth|permission|forbidden|quota|certificate|credential|401|403|429|billing|denied|paused/i.test(
+      message,
+    ) &&
+    /disconnected|lost the connection|connection (?:was )?(?:reset|closed|failed|lost|refused|timed out)|network error|could not reach|couldn.t reach|fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|upload stalled|could not resolve|ended early|check your local server|timed out\. try again/i.test(
+      message,
+    )
+  );
+}
+class HandsFree {
+  parts = [];
+  loud = 0;
+  quiet = 0;
+  revision = 0;
+  constructor(host, mode) {
+    this.host = host;
+    this.once = mode === "once";
+    this.armed = mode !== "continuous";
+  }
+  clear() {
+    this.overflow = false;
+    this.parts = [];
+    this.loud = this.quiet = 0;
+    this.revision++;
+    this.next = null;
+    this.pending?.abort();
+    this.pending = null;
+  }
+  close() {
+    this.closed = true;
+    this.clear();
+    clearTimeout(this.timer);
+  }
+  // Keep only 200 ms of onset. Drop overlong clips through the next gap,
+  // never execute a fragment of a long sentence.
+  push(bytes) {
+    if (this.closed || bytes?.byteLength !== 640) return;
+    const loud = this.host.loud(bytes);
+    this.quiet = loud ? 0 : this.quiet + 1;
+    if (this.overflow) {
+      if (this.quiet >= 22) this.overflow = false;
+      return;
+    }
+    this.parts.push(bytes);
+    if (loud) this.loud++;
+    if (!this.loud && this.parts.length > 10) this.parts.shift();
+    if (this.parts.length > 1500) {
+      this.parts = [];
+      this.loud = 0;
+      this.overflow = true;
+      return;
+    }
+    if (!this.loud || this.quiet < 22) return;
+    const clip = this.parts,
+      count = this.loud;
+    this.parts = [];
+    this.loud = 0;
+    if (count < 4) return;
+    // Keep chronological order across a slow wake and the following phrase.
+    if (this.pending) {
+      this.next = clip;
+      return;
+    }
+    void this.hear(clip);
+  }
+  async hear(clip) {
+    const rev = this.revision;
+    const controller = (this.pending = new AbortController());
+    try {
+      const text = await this.host.recognize(clip, controller.signal);
+      if (this.closed || rev !== this.revision) return;
+      this.accept(text);
+    } catch (error) {
+      if (!this.closed && rev === this.revision) this.host.fail(error);
+    } finally {
+      if (this.pending === controller) {
+        this.pending = null;
+        const next = this.next;
+        this.next = null;
+        if (next && !this.closed) void this.hear(next);
+      }
+    }
+  }
+  accept(text) {
+    if (this.closed) return;
+    const action = parse(text, this.armed, this.host.stopWord);
+    if (!action) return;
+    if (action.kind === "stop") return this.host.stop();
+    if (this.editing || this.host.blocked()) return;
+    if (action.kind === "standby") return this.sleep();
+    if (this.recovering) return;
+    if (action.kind === "pause" || action.correct) {
+      this.clear();
+      this.host.interrupt();
+      if (!action.text) return;
+    }
+    if (this.armed) {
+      this.armed = false;
+      this.host.indicate(false);
+    }
+    if (action.kind === "command") this.host.command(action.text);
+  }
+  sleep() {
+    this.clear();
+    clearTimeout(this.timer);
+    this.recovering = false;
+    this.armed = true;
+    this.host.detach();
+    this.host.indicate(true);
+  }
+  recover(message) {
+    if (this.closed || this.armed || !transient(message)) return false;
+    if (this.recovering) return true;
+    this.recovering = true;
+    this.clear();
+    this.host.detach();
+    this.host.offline();
+    const attempt = async (n) => {
+      if (this.closed || !this.recovering || token !== this.recovery) return;
+      try {
+        await this.host.reconnect();
+        if (this.closed || token !== this.recovery || !this.recovering) return;
+        this.recovering = false;
+        this.clear();
+        this.host.indicate(false);
+      } catch (e) {
+        if (this.closed || token !== this.recovery || !this.recovering) return;
+        this.host.detach();
+        if (!transient(e.message)) return this.host.fail(e);
+        // After six consecutive failures probe only once every two minutes.
+        const delay =
+          n >= 6
+            ? 120000
+            : Math.min(
+                30000,
+                Math.round(500 * 2 ** n * (1 + Math.random() * 0.4)),
+              );
+        this.timer = setTimeout(() => attempt(n + 1), delay);
+      }
+    };
+    const token = (this.recovery = {});
+    this.timer = setTimeout(() => attempt(1), 500);
+    return true;
+  }
+}
+module.exports = { HandsFree, parse, transient };
