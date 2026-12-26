@@ -46,6 +46,28 @@ function desktopMemory(options) {
     }
   }
   return {
+    browse(action = "list", value) {
+      if (!db || active) throw Error("Journal not ready");
+      if (action !== "list" && action !== "older") {
+        ({ workspace, chat, revision } = db.change(
+          { workspace, chat },
+          action,
+          value,
+        ));
+      }
+      const events = db.page(
+        workspace,
+        chat,
+        action === "older" ? value : undefined,
+      );
+      return {
+        workspace,
+        chat,
+        workspaces: db.workspaces(),
+        chats: db.chats(workspace),
+        events,
+      };
+    },
     ask(client, input) {
       settle("interrupted");
       const turn = { client };

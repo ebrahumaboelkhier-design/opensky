@@ -250,8 +250,18 @@ Opensky doesn’t have an AI of its own. You choose one, and you can change it w
 bar to end the current connection and read the last typed model request,
 state and available reply. This does not contact a provider or replay input.
 A reply is not proof of completion. A pending request becomes interrupted
-on restart. One desktop journal is shared across providers on this OS profile.
+on restart. The selected chat is shared across providers on this OS profile.
 Without the flag the journal stays closed. See SECURITY.md for retention.
+
+**Workspaces and chats (P02).** Choose the chat icon on the idle bar or
+type `/chats`. This closes the live model connection. Create or rename
+workspaces and chats, filter chat titles and load earlier messages. Each
+workspace remembers its last selected chat. Opening the window after an
+upgrade keeps existing P01 history under Desktop → Typed. Use Write in bar
+to return and submit a new request. No saved text is automatically shared
+with a model. Arabic and English layouts are available.
+
+<img src="design/screens/bar-chats.jpg" width="500" alt="Local chats" />
 
 **Follow-up questions.** With an API key, ChatGPT or your own server, Opensky remembers the conversation while the connection is open. With a key or your own server, that’s the last four questions and answers. A request you interrupt counts too, so “No, make it green” still makes sense. If you ask in English about something it just said, it can answer from memory without another picture of your screen.
 

@@ -6,6 +6,8 @@ let practice = "";
 const lastBarButton = () => ($("go").hidden ? $("gear") : $("go"));
 const wave = new Wave($("wave"));
 closeReply.append(draw("close"));
+$("chats").append(draw("chat"));
+$("chats").onclick = () => sky.send("next", "chats");
 $("go").append(draw("mic"));
 $("stop").append(draw("stop"));
 
@@ -42,7 +44,8 @@ function wantedWidth() {
   if (!$("sheet").hidden || !$("settings").hidden) return 352;
   // Pointing at the bar shows Settings in the field's room. Growing from the
   // center would move the microphone out from under the pointer.
-  if (mode === "idle" && (!hint || input.value)) return input.value ? 320 : 240;
+  if (mode === "idle" && (!hint || input.value))
+    return input.value ? 320 : prefs?.chatsEnabled ? 278 : 240;
   if (mode === "listening" && !said) return 190;
   const style = getComputedStyle(input);
   measure.font = style.font || style.fontSize + " sans-serif";
@@ -111,6 +114,20 @@ function refresh() {
   $("words").textContent = said;
   $("rec").hidden = !recording;
   $("wave").hidden = mode !== "listening";
+  $("chats").hidden =
+    !prefs?.chatsEnabled ||
+    !idle ||
+    running ||
+    !!lesson ||
+    typed ||
+    !$("settings").hidden ||
+    hasReply;
+  $("chats").title = /^ar/i.test(
+    prefs?.language === "auto" ? navigator.language : prefs?.language,
+  )
+    ? "المحادثات"
+    : "Chats";
+  $("chats").setAttribute("aria-label", $("chats").title);
   $("gear").hidden = !idle || !!prefs?.wayland;
   const open = !$("settings").hidden;
   $("gear").replaceChildren(draw(open ? "close" : "gear"));

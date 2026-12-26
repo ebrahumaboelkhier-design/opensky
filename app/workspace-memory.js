@@ -39,9 +39,11 @@ function openMemory({ directory, safeStorage, enabled = false }) {
     );
     atomic(() => {
       const [{ user_version: version }] = all("PRAGMA user_version");
-      if (version === 1) return;
-      if (version !== 0) throw Error("Unsupported memory schema");
-      db.exec(`
+      if (version === 2) return;
+      if (version !== 0 && version !== 1)
+        throw Error("Unsupported memory schema");
+      if (!version)
+        db.exec(`
         CREATE TABLE workspaces (
           id TEXT PRIMARY KEY, title BLOB NOT NULL
         ) STRICT;
@@ -59,7 +61,13 @@ function openMemory({ directory, safeStorage, enabled = false }) {
           PRIMARY KEY(chat,revision)
         ) STRICT;
         CREATE INDEX checkpoints ON events(chat,revision) WHERE kind='checkpoint';
-        PRAGMA user_version=1;
+      `);
+      db.exec(`
+        CREATE TABLE selections (
+          workspace TEXT PRIMARY KEY REFERENCES workspaces ON DELETE CASCADE,
+          chat TEXT NOT NULL REFERENCES chats ON DELETE CASCADE
+        ) STRICT;
+        PRAGMA user_version=2;
       `);
     });
   } catch (error) {
@@ -93,7 +101,88 @@ function openMemory({ directory, safeStorage, enabled = false }) {
   function decode({ revision, kind, body, created }) {
     return { revision, kind, text: read(body), created };
   }
+  function select(workspace, chat) {
+    const revision = head(workspace, chat);
+    run("INSERT OR REPLACE INTO selections VALUES (?,?)", workspace, chat);
+    return { workspace, chat, revision };
+  }
+  function title(value) {
+    if (
+      typeof value !== "string" ||
+      value.length > 80 ||
+      /[\u0000-\u001f]/.test(value)
+    )
+      throw Error("Invalid title");
+    return seal(value.trim());
+  }
   return {
+    change(current, action, value) {
+      return atomic(() => {
+        const { workspace, chat } = current;
+        head(workspace, chat);
+        switch (action) {
+          case "workspace": {
+            const id = randomUUID(),
+              first = randomUUID();
+            run("INSERT INTO workspaces VALUES (?,?)", id, title(value));
+            run("INSERT INTO chats VALUES (?,?,?)", first, id, seal("General"));
+            return select(id, first);
+          }
+          case "chat": {
+            const id = randomUUID();
+            run(
+              "INSERT INTO chats VALUES (?,?,?)",
+              id,
+              workspace,
+              title(value),
+            );
+            return select(workspace, id);
+          }
+          case "openWorkspace": {
+            const [row] = all(
+              "SELECT chat FROM selections WHERE workspace=?",
+              value,
+            );
+            const id =
+              row?.chat ??
+              all(
+                "SELECT id FROM chats WHERE workspace=? ORDER BY rowid LIMIT 1",
+                value,
+              )[0]?.id;
+            if (!id) throw Error("Unknown workspace");
+            return select(value, id);
+          }
+          case "openChat":
+            return select(workspace, value);
+          case "renameChat":
+            run("UPDATE chats SET title=? WHERE id=?", title(value), chat);
+            break;
+          case "renameWorkspace":
+            run(
+              "UPDATE workspaces SET title=? WHERE id=?",
+              title(value),
+              workspace,
+            );
+            break;
+          default:
+            throw Error("Unknown operation");
+        }
+        return select(workspace, chat);
+      });
+    },
+    page(workspace, chat, before) {
+      const limit = head(workspace, chat) + 1;
+      if (before === undefined) before = limit;
+      if (!Number.isSafeInteger(before) || before < 1 || before > limit)
+        throw Error("Invalid cursor");
+      return all(
+        "SELECT * FROM events WHERE chat=? AND revision<? ORDER BY revision DESC LIMIT 40",
+        chat,
+        before,
+      )
+        .reverse()
+        .map(decode);
+    },
     // Stable IDs keep the desktop journal separate from user-created chats.
     desktop() {
       const workspace = "desktop";
@@ -112,7 +201,12 @@ function openMemory({ directory, safeStorage, enabled = false }) {
             workspace,
             seal("Typed"),
           );
-        return { workspace, chat, revision: head(workspace, chat) };
+        const [last] = all(
+          "SELECT workspace,chat FROM selections ORDER BY rowid DESC LIMIT 1",
+        );
+        return last
+          ? { ...last, revision: head(last.workspace, last.chat) }
+          : select(workspace, chat);
       });
     },
     recent(workspace, chat) {

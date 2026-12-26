@@ -287,3 +287,10 @@ the journal stops for the session. The app can still answer requests.
 History persists until removed. To clear all P01 workspaces, quit fully
 and remove the memory subfolder in Opensky's user data folder. Backups
 may retain copies. A saved reply grants no approval for desktop input.
+
+The P02 window can read local chat history, change the current selection
+and create or rename entries. Only its own main frame may access that
+bridge. It cannot approve an action or submit a model request. Opening it
+stops the live session. The most recent selection is stored as IDs.
+The first P02 launch migrates schema 1 to 2. Keep a backup of the closed
+database before upgrading if you need to return to P01.

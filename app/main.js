@@ -902,6 +902,7 @@ function settings() {
   const loginStatus = login.status();
   const connection = provider();
   return {
+    chatsEnabled: !!memory,
     version: app.getVersion(),
     packaged: app.isPackaged,
     automaticUpdates: config.automaticUpdates !== false,
@@ -1452,6 +1453,7 @@ function choose(id) {
 // Opening the bar starts listening. Coming back to one that was only out of
 // the way, or opening it for something else, doesn't.
 async function show({ listen = true } = {}) {
+  if (chats.open) return chats.show();
   if (!bar || bar.isDestroyed()) return;
   const opened =
     listen && !bar.isVisible() && !visibility?.parked && !setup?.active;
@@ -3517,7 +3519,7 @@ ipcMain.on("audio", (_, bytes) => {
   else live?.audio(bytes);
 });
 ipcMain.handle("voice", async (event, automatic = false, trialId) => {
-  if (event.sender !== bar?.webContents) return;
+  if (chats.open || event.sender !== bar?.webContents) return;
   // A delayed trial request must never open a regular voice session.
   if (trialId !== undefined && (!setup?.trial || trialId !== setup.trialId))
     return;
@@ -3625,6 +3627,7 @@ async function startListening(requested, automatic) {
 }
 // Prepare the local CLI during typing. No microphone, frames or prompt are sent.
 ipcMain.on("warm", () => {
+  if (chats.open) return;
   if (lesson || waylandOnly) return;
   // Stop ended the reader that tells where keys go. Starting it reads nothing.
   guard.access.warm?.();
@@ -3947,9 +3950,32 @@ async function computerCommand(task) {
     }
   }
 }
+const chats = require("./chats-window").chatsWindow({
+  BrowserWindow,
+  ipcMain,
+  read: (action, value) => memory?.browse(action, value),
+  restore: () => show({ listen: false }),
+});
+function openChats() {
+  if (waylandOnly || busy || reviewing() || lesson || voice || setup?.active)
+    return;
+  if (!memory)
+    return end("note", "Restart with --workspace-memory to use chats.");
+  stop();
+  request = null;
+  try {
+    const lang = languageCode(config.language);
+    chats.show(lang === "auto" ? app.getLocale() : lang);
+    bar.hide();
+  } catch {
+    end("note", "Could not open chats.");
+  }
+}
 ipcMain.on("command", (event, input, editor) => {
+  if (chats.open) return;
   if (!fromBar(event) || typeof input !== "string") return;
   if (!input.trim()) return;
+  if (input.trim() === "/chats" && editor === undefined) return openChats();
   if (input.trim() === "/memory" && editor === undefined) {
     if (reviewing() || busy || lesson || waylandOnly) return;
     stop();
@@ -3976,6 +4002,8 @@ ipcMain.on("command", (event, input, editor) => {
 let confirmUpdate;
 let updateSequence = 0;
 ipcMain.on("next", (event, act, updateRequest) => {
+  if (chats.open) return;
+  if (act === "chats") return fromBar(event) && openChats();
   if (event.sender !== bar?.webContents || typeof act !== "string") return;
   if (act === "update" || act === "dismiss") {
     if (updateRequest !== updateSequence) return;
@@ -4193,6 +4221,7 @@ function windowFor(file, options) {
   return win;
 }
 function cleanup() {
+  chats.destroy();
   memory?.close();
   memory = undefined;
   clearThinkingBar();

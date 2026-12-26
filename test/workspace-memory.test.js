@@ -90,7 +90,7 @@ test("workspace isolation and cascade deletion", (t) => {
   a.close();
   const db = new DatabaseSync(file);
   assert.equal(db.prepare("SELECT count(*) AS n FROM events").get().n, 0);
-  db.exec("PRAGMA user_version=2");
+  db.exec("PRAGMA user_version=3");
   db.close();
   assert.throws(open, /Unsupported/);
 });
@@ -192,4 +192,63 @@ test("a late rejection on the same connection leaves the replacement intact", as
   };
   await assert.rejects(journal.ask(client, "next request"), /offline/);
   assert.equal(journal.recall(), "interrupted\n\nnext request");
+});
+
+test("P02 migrates a populated P01 database and remembers each workspace's chat", async (t) => {
+  const { options, file } = fixture(t);
+  const client = { ask: async () => {} };
+  const previous = desktopMemory(options);
+  await previous.ask(client, "old request");
+  previous.reply(client, "old reply");
+  previous.close();
+  const db = new DatabaseSync(file);
+  db.exec("DROP TABLE selections; PRAGMA user_version=1;");
+  db.close();
+  const journal = desktopMemory(options);
+  assert.match(journal.recall(), /old reply/);
+  const first = journal.browse("workspace", "مساحة جديدة");
+  assert.deepEqual(first.events, []);
+  const second = journal.browse("chat", "second");
+  assert.throws(() => journal.browse("openChat", "typed"), /Unknown/);
+  assert.throws(() => journal.browse("workspace", "  "));
+  assert.throws(() => journal.browse("deleteWorkspace", "desktop"));
+  assert.equal(journal.browse().workspaces.length, 2);
+  await journal.ask(client, "second request");
+  assert.throws(() => journal.browse("openWorkspace", "desktop"), /not ready/);
+  journal.reply(client, "second reply");
+  journal.browse("renameChat", "renamed");
+  journal.browse("renameWorkspace", "Studio");
+  journal.browse("openWorkspace", "desktop");
+  assert.doesNotMatch(journal.recall(), /second/);
+  assert.equal(
+    journal.browse("openWorkspace", first.workspace).chat,
+    second.chat,
+  );
+  journal.close();
+  const reopened = desktopMemory(options);
+  t.after(() => reopened.close());
+  const current = reopened.browse();
+  assert.equal(current.chat, second.chat);
+  assert.equal(current.workspaces.at(-1).title, "Studio");
+  assert.equal(current.chats.at(-1).title, "renamed");
+  assert.match(reopened.recall(), /second reply/);
+});
+
+test("older events are paged without duplicates", async (t) => {
+  const journal = desktopMemory(fixture(t).options);
+  t.after(() => journal.close());
+  const client = { ask: async () => {} };
+  for (let i = 0; i < 23; i++) {
+    await journal.ask(client, "turn " + i);
+    journal.reply(client, "answer");
+  }
+  let rows = journal.browse().events;
+  assert.equal(rows.length, 40);
+  while (rows[0].revision > 1)
+    rows = [...journal.browse("older", rows[0].revision).events, ...rows];
+  assert.deepEqual(
+    rows.map((e) => e.revision),
+    Array.from({ length: 92 }, (_, i) => i + 1),
+  );
+  assert.throws(() => journal.browse("older", -1));
 });

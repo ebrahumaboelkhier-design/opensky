@@ -286,3 +286,7 @@ After any of these, the original request is kept, so nobody has to say it again.
 | They choose Later, or say nothing | Installs it when Opensky quits. The menu says **Restart to update** | |
 | This copy can’t replace itself | Says there’s a new version. **View release** or **Later** | `update-manual` |
 | The daily check or download fails | Says nothing and tries again the next day, or the next time Opensky starts | |
+
+### Local chats
+
+Open `bar-chats` from the idle bar. Choose a workspace and a chat, or create either. Cancel keeps the current selection. If storage fails, retry or return to the bar. Returning never submits a command.

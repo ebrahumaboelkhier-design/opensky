@@ -1,0 +1,86 @@
+// Run with Electron. No credentials, real desktop input or provider calls.
+const { app, BrowserWindow, ipcMain } = require("electron");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const { once } = require("node:events");
+const { setTimeout: delay } = require("node:timers/promises");
+const { chatsWindow } = require("../app/chats-window");
+const { desktopMemory } = require("../app/desktop-memory");
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), "opensky-chats-"));
+app.setPath("userData", directory);
+app.on("window-all-closed", () => {});
+const options = {
+  directory,
+  enabled: true,
+  safeStorage: {
+    isEncryptionAvailable: () => true,
+    encryptString: (s) => Buffer.from(s).reverse(),
+    decryptString: (b) => b.reverse().toString(),
+  },
+};
+let memory;
+async function smoke() {
+  memory = desktopMemory(options);
+  let restored = 0;
+  const chats = chatsWindow({
+    BrowserWindow,
+    ipcMain,
+    read: (...args) => memory.browse(...args),
+    restore: () => restored++,
+  });
+  async function open(lang) {
+    chats.show(lang);
+    const panel = BrowserWindow.getAllWindows()[0];
+    await once(panel.webContents, "did-finish-load");
+    const run = (code) => panel.webContents.executeJavaScript(code);
+    for (let i = 0; i < 100; i++) {
+      if (await run('!!document.querySelector("nav button")')) return run;
+      await delay(20);
+    }
+    throw Error("Chats did not render");
+  }
+  const run = await open("ar");
+  assert.equal(await run("document.documentElement.dir"), "rtl");
+  assert.equal(await run("typeof window.sky"), "undefined");
+  await run('journal.browse("workspace","Studio")');
+  await run('journal.browse("chat","Captions")');
+  await run('document.querySelector("footer button").click()');
+  for (let i = 0; i < 100 && !restored; i++) await delay(20);
+  assert.equal(restored, 1);
+  const client = { ask: async () => {} };
+  await memory.ask(client, "Check this");
+  memory.reply(client, "<b>Sample text</b>", false);
+  memory.close();
+  memory = desktopMemory(options);
+  const read = await open("en");
+  assert.equal(
+    await read('document.querySelector("h1").textContent'),
+    "Captions",
+  );
+  assert.equal(
+    await read('document.querySelector("article:last-child p").textContent'),
+    "<b>Sample text</b>",
+  );
+  assert.equal(
+    await read('document.querySelector("article p b")===null'),
+    true,
+  );
+  assert.equal(await read("document.documentElement.dir"), "ltr");
+  chats.destroy();
+}
+app.whenReady().then(async () => {
+  let code = 0;
+  try {
+    await smoke();
+    console.log("Chat window smoke passed");
+  } catch (error) {
+    console.error(error);
+    code = 1;
+  } finally {
+    memory?.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+    app.exit(code);
+  }
+});
