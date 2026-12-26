@@ -78,6 +78,7 @@ Some topics have their own document, and this guide links to it instead of repea
 | [Live conversation](#your-ai) | ✅ | ✅ | ✅ | Google, OpenAI and OpenRouter keys |
 | [Speech included in the app](#voice) | ✅ | 🟡 | ➖ | On Linux, [add Whisper](docs/local.md#add-voice-with-whisper) or let the AI hear you |
 | [Built-in commands](#built-in-commands) | ✅ | ✅ | ✅ | niri and Sway only have four |
+| [Parallel tasks](#parallel-tasks) | 🟡 | 🟡 | 🟡 | Office fork, opt-in. Local recovery requires review. |
 | [Its own pointer](#clicking-and-typing) | ✅ | ✅ | ➖ | On Linux it moves your real pointer, once your hand rests. On Windows 10 its pointer blinks |
 | [Asking first](#asking-first) | ✅ | ✅ | ✅ | |
 | [Saying “Allow”](#asking-first) | ✅ | ✅ | 🟡 | Needs Whisper on Linux |
@@ -1280,6 +1281,7 @@ flowchart LR
 | Part | Files |
 | --- | --- |
 | Where everything comes together | [main.js](app/main.js) |
+| Parallel tasks | [task-engine.js](app/task-engine.js), [local-plan.js](app/local-plan.js), [early-actions.js](app/early-actions.js), [desktop-memory.js](app/desktop-memory.js), [workspace-memory.js](app/workspace-memory.js) |
 | Understanding a request | [commands.js](app/commands.js), [shortcuts.js](app/shortcuts.js), [phrases.json](app/phrases.json), [languages.js](app/languages.js), [conversation.js](app/conversation.js), [workflows.js](app/workflows.js) |
 | Checks, questions and numbers | Everything in [app/controls](app/controls) |
 | Mouse, keyboard and screen | [native.js](app/native.js), [pointer.js](app/pointer.js), [input-guard.js](app/input-guard.js), [paste.js](app/paste.js), [share.js](app/share.js), [linux.js](app/linux.js), [gnome.js](app/gnome.js), [wayland.js](app/wayland.js), [windows-apps.js](app/windows-apps.js) |
@@ -1428,3 +1430,16 @@ Use the Stop button or Escape for immediate cancellation. Completed input
 cannot be undone. An unconfirmed launch pauses the rest. When a prefix ran,
 only the remaining transcript goes to the normal request path with a fresh
 view as needed. The original mic clip is not replayed to the model.
+
+## Parallel tasks
+
+Experimental office fork. Run `npm start -- . --parallel-tasks --early-actions --workspace-memory`.
+Each switch is optional. Remove all three to return to standard behavior.
+
+- **TASK-1**. Four workers at most, 32 running or waiting. Independent reads can overlap input. Input holds the desktop until its driver returns, even after cancellation. Only explicitly transient read-only jobs may retry, at most twice. A dependent job waits for positive verification.
+- **TASK-2**. With early actions and compatible local recognition, the final transcript can interrupt a pending action. Slow recognition needs three matching previews. Say “open Chrome pause”, then “resume” within 30 seconds for one pending launch in the same listening session. “افتح كروم استنى” and “كمل” work too. Stop or Escape ends the session. Unverified input stops the sequence.
+- **TASK-3**. Type `/plan open chrome then scroll down` or `/plan افتح كروم وبعدين افتح الحاسبة` to start. Up to eight fixed launch or scroll clauses. Each new plan replaces the previous local plan. Inspect with `/plan`. Use Stop, Escape or `/pause-plan` to interrupt and `/cancel-plan` to discard the rest. No plan commands in restricted Wayland mode, lessons, numbered or window-only mode.
+- **TASK-4**. Review the screen first. For an unstarted suffix type `/resume scroll down` using the exact remaining labels separated by “ then ”. A question mark means the step may have run. Only if you checked that it worked, type `/resume verified scroll down` for a remaining scroll or `/resume verified` if nothing follows. Otherwise give a new instruction. Local scroll delivery and launches without foreground evidence require this check.
+- **TASK-5**. With workspace memory, `/progress` shows the latest typed model request's last attempted batch position. Read the original with `/memory` or `/chats`. Verify results and ask for remaining work yourself. A model reply does not confirm completion. General model jobs, voice, workflows and sensitive input cannot be replayed from a plan.
+
+Use `node --test test/f04.test.js` for isolated checks and `node scripts/bench-f04.js` for synthetic scheduling timings.

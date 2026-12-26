@@ -342,3 +342,19 @@ of mind can leave a window open or a page moved. Neither an Omni preview,
 playback stream nor model output is a source of early actions. Microphone
 pickup can still include other voices. Use headphones in shared rooms.
 Omit --early-actions to restore the usual turn boundary.
+
+### Parallel tasks (F04, office fork)
+
+With both --parallel-tasks and --workspace-memory, the existing SQLite file
+adds local_plans on demand. Chat and slot (local or model) are plain metadata.
+Electron safeStorage protects the latest normalized typed local commands,
+plan ID, progress, state and times. A separate encrypted model record links
+to the existing user event by revision and may include provider/model labels,
+batch number, attempted step, count, state and update time. Progress writes
+can fail independently. Treat old records as historical hints only. No tool
+arguments, API roots, raw images, audio or voice transcripts enter these records.
+Records stay local, outside context sharing, and follow chat deletion.
+Without memory, the local plan lasts only in this process. A paused voice
+launch is eligible for 30 seconds in the current client only. Resume requires
+a fresh instruction. Never confirm uncertain steps without looking first.
+Removing --parallel-tasks leaves stored records in place and disables recovery.

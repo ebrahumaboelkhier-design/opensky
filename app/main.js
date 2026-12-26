@@ -241,6 +241,17 @@ const localOnlyMessage = "Try scroll, screenshot, open or label.";
 function setupHandler(name, fn) {
   if (!waylandOnly) ipcMain.handle(name, fn);
 }
+const tasks = process.argv.includes("--parallel-tasks")
+  ? new (require("./task-engine").TaskEngine)()
+  : null;
+const plans = require("./local-plan");
+let sessionPlan;
+const volatileStore = {
+  read: () => sessionPlan,
+  save: (value) => {
+    sessionPlan = value;
+  },
+};
 const earlyActions = process.argv.includes("--early-actions");
 const motionEnabled =
   earlyActions ||
@@ -2468,7 +2479,7 @@ async function openLocal(name, signal) {
   for (let i = 0; expected && i < 6; i++) {
     await delay(200);
     signal.throwIfAborted();
-    if (programInFront(expected)) return;
+    if (programInFront(expected)) return expected;
   }
   guard.unverifiedLaunch = true;
 }
@@ -2571,7 +2582,7 @@ async function act(steps, localOnly = false, checkCapture) {
 // desktop and the expected pointer for the entire sequence, including waits.
 async function runBatch(steps, localOnly, resolveStep, checkCapture) {
   if (request?.readOnly) throw Error("Look again only checks the result.");
-  if (executing === epoch || reviewing())
+  if ((tasks ? executing !== undefined : executing === epoch) || reviewing())
     throw Error("Paused · Another action is pending.");
   const token = (executing = epoch);
   countInput();
@@ -2787,6 +2798,9 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
   for (const [index, step] of steps.entries()) {
     Object.assign(progress, { index, result });
     await soundsClear(signal);
+    signal.throwIfAborted();
+    if (tasks && !localOnly && !resolveStep && token === epoch)
+      memory?.progress(live, index, steps.length);
     away = background = physical = false;
     if (steering) watchPointer(last);
     steering = false;
@@ -3024,7 +3038,8 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
       if (!localOnly) await check();
       signal.throwIfAborted();
       if (localOnly) {
-        await openLocal(s.text, signal);
+        const expected = await openLocal(s.text, signal);
+        if (tasks && expected) guard.localLaunch = expected;
         returned = null;
         continue;
       }
@@ -3510,6 +3525,18 @@ function connect() {
       if (client !== live) return;
       if (message.startsWith("Paused · ")) return stop(message);
       // It ended without a word although a step is still missing.
+      if (
+        tasks &&
+        /^(?:done|completed|تم|خلصت)[.!]?$/iu.test(message.trim()) &&
+        (!acted ||
+          guard.uncertain ||
+          guard.unverified ||
+          guard.unverifiedClick ||
+          guard.unverifiedLaunch ||
+          guard.skipped ||
+          guard.unfinished)
+      )
+        return stop("Paused · Check the screen before continuing.");
       if (guard.unfinished && /^done[.!]?$/i.test(message))
         return stop("Paused · The target changed. Ask again.");
       // After doing something, a few words are enough. An answer stays open.
@@ -3644,7 +3671,7 @@ function connect() {
     !client.systemAudio &&
     !client.omniReadOnly;
   if (incremental) {
-    client.earlyFeedback = (command) => {
+    client.earlyFeedback = (command, step) => {
       lastPacket = null;
       guard.takeFrame();
       placed = undefined;
@@ -3656,6 +3683,7 @@ function connect() {
         guard.blocked
       )
         return false;
+      if (tasks && step?.action === "scroll") return false;
       ui("partial", "✓ " + command);
     };
     client.speech.early = new (require("./early-actions").EarlyActions)(
@@ -3667,6 +3695,7 @@ function connect() {
         !windowOnly.active &&
         !lesson &&
         !numbers.active,
+      tasks,
     );
   }
   if (omni && !incremental) {
@@ -4206,11 +4235,60 @@ ipcMain.on("command", (event, input, editor) => {
   if (!fromBar(event) || typeof input !== "string") return;
   if (!input.trim()) return;
   if (input.trim() === "/chats" && editor === undefined) return openChats();
+  if (tasks && input.trim() === "/progress" && editor === undefined) {
+    if (reviewing() || busy || lesson || waylandOnly) return;
+    stop();
+    request = null;
+    try {
+      return end("reply", memory?.report() ?? "Workspace memory is off.");
+    } catch {
+      return end("note", "Workspace memory unavailable.");
+    }
+  }
   if (input.trim() === "/memory" && editor === undefined) {
     if (reviewing() || busy || lesson || waylandOnly) return;
     stop();
     request = null;
     return end("reply", memory?.recall() ?? "Workspace memory is off.");
+  }
+  if (
+    tasks &&
+    /^\/(?:plan|resume|cancel-plan|pause-plan)(?:\s|$)/i.test(input.trim())
+  ) {
+    if (
+      editor !== undefined ||
+      waylandOnly ||
+      reviewing() ||
+      lesson ||
+      windowOnly.active ||
+      numbers.active
+    )
+      return;
+    const [verb, ...args] = input.trim().split(/\s+/);
+    const body = args.join(" ");
+    const op = verb.toLowerCase();
+    if (busy && op !== "/cancel-plan" && op !== "/pause-plan") return;
+    stop();
+    request = null;
+    try {
+      const store = memory ? memory.planStore() : volatileStore;
+      const old = store.read();
+      if (op === "/pause-plan") return end("reply", plans.describe(old));
+      if (op === "/cancel-plan") {
+        if (old && old.state !== "completed")
+          store.save({ ...old, state: "cancelled" });
+        return end("reply", plans.describe(store.read()));
+      }
+      if (!body) return end("reply", plans.describe(old));
+      const plan =
+        op === "/resume" ? plans.resume(old, body) : plans.createPlan(body);
+      if (!plan) return end("note", "Check the steps with /plan.");
+      store.save(plan);
+      if (plan.state === "completed") return end("reply", plans.describe(plan));
+      return run(body, undefined, { plan, store });
+    } catch {
+      return end("note", "Workspace memory unavailable.");
+    }
   }
   if (waylandOnly) return waylandCommand(event, input);
   const handled = manageLearning(input, editor);
@@ -4302,7 +4380,7 @@ ipcMain.on("next", (event, act, updateRequest) => {
     number,
   );
 });
-async function run(input, command) {
+async function run(input, command, localPlan) {
   if (desktopCommand(input))
     return end("note", tr("Type computer commands in the bar."));
   if (windowOnly.active && !windowOnly.pin) {
@@ -4313,12 +4391,13 @@ async function run(input, command) {
     return end("note", tr("Type browser commands in the bar."));
   acted = false;
   if (command === undefined) numbers.clear();
-  const step =
-    command === undefined
+  const step = localPlan
+    ? { action: "plan" }
+    : command === undefined
       ? shortcuts.match(input, config.language)
       : { action: "numbers", command };
   const target = !step && pointTarget(input, config.language);
-  const saved = isWorkflow(input);
+  const saved = !localPlan && isWorkflow(input);
   // File operations stay local on GNOME. Replay still requests sharing.
   const localWorkflow = driver.gnome && saved && managesWorkflows(input);
   if (!saved && !step && !configured() && !target) {
@@ -4368,7 +4447,64 @@ async function run(input, command) {
       await windowOnly.verify();
       if (token !== epoch) return;
     }
-    if (saved) {
+    if (localPlan) {
+      const { plan, store } = localPlan;
+      let launched;
+      const current = () =>
+        token === epoch && !reviewing() && !windowOnly.active && !lesson;
+      await delay(35);
+      if (!current()) return;
+      const ok = await plans
+        .executePlan(tasks, plan, {
+          signal: guard.signal,
+          current,
+          save: (value) => {
+            if (!current()) throw Error("Cancelled");
+            store.save(value);
+          },
+          act: async (step, signal) => {
+            signal.throwIfAborted();
+            const abort = () => {
+              if (signal.reason?.name === "TimeoutError" && token === epoch)
+                stop();
+            };
+            signal.addEventListener("abort", abort, { once: true });
+            try {
+              const check = () => {
+                signal.throwIfAborted();
+                if (
+                  !current() ||
+                  bar.isFocused() ||
+                  (launched &&
+                    step.action === "scroll" &&
+                    !programInFront(launched))
+                )
+                  throw Error("Paused · The target changed. Ask again.");
+              };
+              check();
+              guard.localLaunch = undefined;
+              await act([step], true, check);
+              launched = guard.localLaunch;
+              // A delivered scroll alone proves nothing about the pixels.
+              return (
+                step.action === "open" &&
+                !!launched &&
+                programInFront(launched) &&
+                !guard.unverifiedLaunch &&
+                !guard.unverified &&
+                !guard.skipped &&
+                !guard.blocked &&
+                !guard.uncertain
+              );
+            } finally {
+              signal.removeEventListener("abort", abort);
+            }
+          },
+        })
+        .catch(() => false);
+      if (token === epoch)
+        finish(ok ? tr("Done") : plans.describe(plan), ok ? "done" : "reply");
+    } else if (saved) {
       await delay(35);
       if (token !== epoch) return;
       const { signal } = guard;
@@ -4494,6 +4630,7 @@ else
       memory = require("./desktop-memory").desktopMemory({
         directory: app.getPath("userData"),
         safeStorage,
+        tasks: !!tasks,
         enabled: true,
       });
     }

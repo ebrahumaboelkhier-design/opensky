@@ -315,6 +315,29 @@ function openMemory({ directory, safeStorage, enabled = false }) {
         return revision;
       });
     },
+    localPlan(workspace, chat, plan, slot = "local") {
+      return atomic(() => {
+        head(workspace, chat);
+        db.exec(
+          "CREATE TABLE IF NOT EXISTS local_plans(chat TEXT REFERENCES chats ON DELETE CASCADE, slot TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY(chat,slot)) STRICT",
+        );
+        if (plan !== undefined) {
+          run(
+            "INSERT OR REPLACE INTO local_plans VALUES (?,?,?)",
+            chat,
+            slot,
+            seal(JSON.stringify(plan)),
+          );
+          return;
+        }
+        const [row] = all(
+          "SELECT body FROM local_plans WHERE chat=? AND slot=?",
+          chat,
+          slot,
+        );
+        return row ? JSON.parse(read(row.body)) : null;
+      });
+    },
     history(workspace, chat, after = 0) {
       if (!Number.isSafeInteger(after) || after < 0)
         throw Error("Invalid cursor");

@@ -35,8 +35,23 @@ function desktopMemory(options) {
     unavailable();
   }
 
+  function track(state) {
+    if (!active?.progress || !db) return;
+    try {
+      db.localPlan(
+        workspace,
+        chat,
+        { ...active.progress, state, updated: Date.now() },
+        "model",
+      );
+    } catch {
+      // A failed optional checkpoint must never cause an action retry.
+      active.progress = null;
+    }
+  }
   function settle(state, answer) {
     if (!active) return;
+    track(state);
     active = undefined;
     try {
       if (typeof answer === "string" && answer.trim())
@@ -118,6 +133,26 @@ function desktopMemory(options) {
         try {
           append({ kind: "user", text: input }, checkpoint("pending"));
           active = turn;
+          if (options.tasks) {
+            // Link to the encrypted user event. Never copy prompts, custom
+            // roots, credentials or tool arguments into a progress record.
+            const label = (value) =>
+              typeof value === "string" &&
+              /^[\w./:-]{1,80}$/.test(value) &&
+              !value.includes("://") &&
+              !/^sk-/i.test(value)
+                ? value
+                : "";
+            turn.progress = {
+              revision: revision - 1,
+              provider: label(client.provider),
+              model: label(client.model),
+              batch: 0,
+              index: 0,
+              total: 0,
+            };
+            track("pending");
+          }
         } catch {
           unavailable();
         }
@@ -145,6 +180,43 @@ function desktopMemory(options) {
     reply(client, answer, uncertain) {
       if (active && active.client === client)
         settle(uncertain ? "unverified" : "replied", answer);
+    },
+    progress(client, index, total) {
+      if (!active?.progress || client !== active.client) return;
+      const p = active.progress;
+      if (index === 0) p.batch++;
+      p.index = index + 1;
+      p.total = total;
+      track("started");
+    },
+    report() {
+      const p = db?.localPlan(workspace, chat, undefined, "model");
+      if (!p) return "No saved request.";
+      const state = ["pending", "started"].includes(p.state)
+        ? "interrupted"
+        : p.state;
+      return [
+        state + " · #" + p.revision,
+        [p.provider, p.model].filter(Boolean).join(" · "),
+        p.batch
+          ? "Batch " + p.batch + " · last attempted " + p.index + "/" + p.total
+          : "",
+        "Check the result before continuing.",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    },
+    planStore() {
+      if (!db) throw Error("Journal not ready");
+      const w = workspace,
+        c = chat;
+      return {
+        read: () => db.localPlan(w, c),
+        save: (plan) => {
+          if (w !== workspace || c !== chat) throw Error("Changed chat");
+          db.localPlan(w, c, plan);
+        },
+      };
     },
     recall() {
       if (db) {

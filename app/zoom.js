@@ -182,8 +182,7 @@ class View {
         throw Error("Missing screen image.");
     }
     if (box) this.baseline = undefined;
-    const hint =
-      !region && client.observe && (await client.observe(frame, !box));
+    const hint = client.observe && (await client.observe(frame, !region));
     if (!current()) return;
     this.#run = client.bind ? client.bind(frame) : (steps) => client.act(steps);
     if (typeof this.#run !== "function")
