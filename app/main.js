@@ -4377,14 +4377,14 @@ async function runBrowser(command) {
   ui("busy", true);
   watchEscape();
   countInput();
-  let hands = guard.hands();
+  let inputSnapshot = guard.hands();
   const check = () => {
     signal.throwIfAborted();
     const now = guard.hands();
     return (
       token === epoch &&
-      hands.clicks === now.clicks &&
-      hands.strokes === now.strokes
+      inputSnapshot.clicks === now.clicks &&
+      inputSnapshot.strokes === now.strokes
     );
   };
   try {
@@ -4415,7 +4415,7 @@ async function runBrowser(command) {
           });
           // The answer belongs to this review. Any click or key after it
           // invalidates the approval before dispatch in the isolated page.
-          hands = guard.hands();
+          inputSnapshot = guard.hands();
           return accepted === true && !signal.aborted;
         },
       });
