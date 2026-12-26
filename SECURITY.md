@@ -333,3 +333,12 @@ apps, not just one window. Playback PCM is separate from the mic, buffered
 up to four seconds, and included only in read-only audio requests. System
 audio never starts a turn. Do not share private calls. Stop before switching
 sensitive windows. A recording uses only the video track.
+
+### F03 opt-in voice execution
+
+With --early-actions, local speech recognition can open Chrome or Calculator
+or scroll before the utterance ends. Recognition mistakes and later changes
+of mind can leave a window open or a page moved. Neither an Omni preview,
+playback stream nor model output is a source of early actions. Microphone
+pickup can still include other voices. Use headphones in shared rooms.
+Omit --early-actions to restore the usual turn boundary.

@@ -110,7 +110,7 @@ class ChatCompletions {
     const speech = this.speech;
     if (
       this.omni &&
-      this.preview &&
+      this.omniPreview &&
       speech.active &&
       speech.parts.length % 50 === 0 &&
       !speech.quiet &&
@@ -153,7 +153,7 @@ class ChatCompletions {
     const turn = pending?.controller ?? new AbortController();
     this.turn = turn;
     try {
-      if (audio && this.speech.recognize) {
+      if (audio && this.speech.recognize && !this.omni) {
         this.arm();
         this.status("Transcribing locally…");
         text = await this.speech.transcript(audio, turn.signal, pending);

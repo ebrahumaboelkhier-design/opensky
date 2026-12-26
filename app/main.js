@@ -241,7 +241,9 @@ const localOnlyMessage = "Try scroll, screenshot, open or label.";
 function setupHandler(name, fn) {
   if (!waylandOnly) ipcMain.handle(name, fn);
 }
+const earlyActions = process.argv.includes("--early-actions");
 const motionEnabled =
+  earlyActions ||
   process.argv.includes("--fast-screen") ||
   process.argv.includes("--omni-local") ||
   (process.argv.includes("--fast-voice") &&
@@ -3379,7 +3381,7 @@ function connect() {
   const client = new Client(key, {
     omni,
     omniReadOnly: omni && process.argv.includes("--omni-read-only"),
-    preview:
+    omniPreview:
       omni && process.argv.includes("--omni-preview")
         ? async (end) => {
             const valid = () =>
@@ -3636,7 +3638,38 @@ function connect() {
     },
     arm,
   });
-  if (omni) {
+  const incremental =
+    earlyActions &&
+    client.speech?.recognize &&
+    !client.systemAudio &&
+    !client.omniReadOnly;
+  if (incremental) {
+    client.earlyFeedback = (command) => {
+      lastPacket = null;
+      guard.takeFrame();
+      placed = undefined;
+      visibility?.restore();
+      if (
+        guard.unverifiedLaunch ||
+        guard.unverified ||
+        guard.skipped ||
+        guard.blocked
+      )
+        return false;
+      ui("partial", "✓ " + command);
+    };
+    client.speech.early = new (require("./early-actions").EarlyActions)(
+      client,
+      () =>
+        live === client &&
+        voice &&
+        !reviewing() &&
+        !windowOnly.active &&
+        !lesson &&
+        !numbers.active,
+    );
+  }
+  if (omni && !incremental) {
     client.voiceReady = async () => {};
     client.speech.recognize = null;
     client.speech.onPartial = null;

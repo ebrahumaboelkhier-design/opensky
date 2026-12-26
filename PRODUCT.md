@@ -1409,3 +1409,22 @@ the completed voice request can use tools. Add --system-audio on Windows
 for read-only playback context. No server auto-install or model conversion.
 Run node --test test/f02.test.js and npm start -- scripts/bench-f02.js.
 The benchmark prints JPEG data URL lengths and median / p95 milliseconds.
+
+## F03 early voice actions
+
+Start with --early-actions to include fast voice and screen processing.
+Use local speech recognition, including Turn speech into text on this
+computer for ChatGPT. For a custom Omni endpoint add --omni-local and
+optionally --omni-preview. Early actions need local Whisper even for Omni.
+Playback and read-only modes disable them. Native live paths are unchanged.
+
+Say “open Chrome then scroll down then read the heading” or “افتح كروم
+وبعدين انزل تحت وبعد كده اقرأ العنوان”. During the first eight seconds,
+two matching local previews ending a command with a connector can run it.
+Only Chrome, Calculator and scrolling are eligible, up to three early steps.
+Slow recognition can fall back to the ordinary completed request.
+Use “stop” or “وقف” to drop the rest, or “لا قصدي اطلع فوق” to replace it.
+Use the Stop button or Escape for immediate cancellation. Completed input
+cannot be undone. An unconfirmed launch pauses the rest. When a prefix ran,
+only the remaining transcript goes to the normal request path with a fresh
+view as needed. The original mic clip is not replayed to the model.

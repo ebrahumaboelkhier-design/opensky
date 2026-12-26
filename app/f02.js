@@ -102,7 +102,7 @@ function omniParts(packet, system) {
 // Stateless observations never go into history or the desktop tool path.
 async function previewClip(client, pcm, stop) {
   const end = Date.now();
-  const packet = await client.preview(end);
+  const packet = await client.omniPreview(end);
   if (!packet || stop.aborted || Date.now() - end > 500) return;
   const signal = AbortSignal.any([stop, AbortSignal.timeout(1800)]);
   const content = [

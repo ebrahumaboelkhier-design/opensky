@@ -167,7 +167,7 @@ test("unsolicited tool from system sound cannot act", async () => {
 test("live observations have no tools, stop cancels late answers", async () => {
   const { bot, packets } = gateway(false, { content: "test" });
   bot.speech.active = true;
-  bot.preview = async () => ({ image: full });
+  bot.omniPreview = async () => ({ image: full });
   const answers = [];
   bot.partial = (t) => answers.push(t);
   await previewClip(bot, Buffer.alloc(32000), new AbortController().signal);
@@ -216,7 +216,8 @@ test("real loopback HTTP preview while talking and final mic turn with tools", a
     model: "sample",
     omni: true,
     provider: "custom",
-    preview: async () => ({ image: crop }),
+    preview: assert.fail,
+    omniPreview: async () => ({ image: crop }),
     preferences: "",
     arm() {},
     status() {},

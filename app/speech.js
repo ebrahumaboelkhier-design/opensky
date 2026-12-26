@@ -141,7 +141,9 @@ class Speech {
     // The work under way waits for this one, so it's worth the time anywhere.
     if (
       !this.undecided &&
-      (this.skipPreviews || this.parts.length > 150 || !this.quick)
+      (this.skipPreviews ||
+        this.parts.length > (this.early ? 400 : 150) ||
+        !this.quick)
     )
       return;
     const controller = new AbortController();
@@ -151,6 +153,7 @@ class Speech {
       .then((text) => {
         if (this.partialRequest !== request) return;
         this.heard(text);
+        if (!this.held) this.early?.partial(text || "");
         if (text) this.onPartial(text);
       })
       .catch(() => {})
@@ -235,6 +238,8 @@ class Speech {
     this.late = this.late.filter((late) => late !== clip);
     if (!clip.pending.text && !clip.pending.error) return;
     this.interject();
+    if (this.early)
+      return void this.early.deliver(clip.audio, clip.pending, this.submit);
     this.submit(clip.audio, clip.pending);
   }
   // The shortest pause is over. A whole command ends the request. Anything
@@ -284,9 +289,11 @@ class Speech {
     // Local transcription may still be running and may never need a picture.
     // Leave Stop in reach until the request actually asks for the screen.
     if (!this.recognize) this.prepare?.();
+    if (this.early) return void this.early.deliver(audio, pending, this.submit);
     this.submit(audio, pending);
   }
   reset() {
+    this.early?.reset();
     this.clear();
     for (const { pending } of this.late) pending.controller.abort();
     this.late = [];
