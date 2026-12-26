@@ -162,6 +162,63 @@ function eventItem(row) {
     h("p", { dir: "auto" }, row.text),
   );
 }
+function editContext() {
+  const { enabled, label, scope, pin } = state.context;
+  const checked = h("input", { type: "checkbox", checked: enabled });
+  const note = h("textarea", {
+    maxlength: 600,
+    dir: "auto",
+    spellcheck: "false",
+    placeholder: t(
+      "Example: Keep the captions in Arabic.",
+      "مثال: خلي الترجمة بالعربي.",
+    ),
+    "aria-label": t("Pinned note", "ملاحظة مثبتة"),
+  });
+  note.value = pin;
+  modal.replaceChildren(
+    h(
+      "form.context-panel",
+      {
+        onsubmit: (e) => {
+          e.preventDefault();
+          modal.close();
+          load("context", {
+            enabled: checked.checked,
+            pin: note.value,
+            scope,
+            chat: state.chat,
+          });
+        },
+      },
+      h("h2", null, t("Chat context", "سياق المحادثة")),
+      h("strong", { dir: "auto" }, label),
+      h(
+        "p",
+        null,
+        t(
+          "Include excerpts from this chat and the note below with typed requests to this destination, even after restart. Excerpts may contain private information.",
+          "عند التفعيل، هتتبعت مقتطفات من الشات والملاحظة مع طلباتك المكتوبة للوجهة دي حتى بعد إعادة التشغيل. المقتطفات ممكن تشمل معلومات خاصة.",
+        ),
+      ),
+      h(
+        "label",
+        null,
+        checked,
+        t("Include this chat’s context", "مشاركة سياق المحادثة دي"),
+      ),
+      h("small", null, t("Pinned note · optional", "ملاحظة مثبتة · اختياري")),
+      note,
+      h(
+        ".row",
+        null,
+        btn("sec", t("Cancel", "إلغاء"), () => modal.close()),
+        btn("pri", t("Save", "حفظ"), null, { type: "submit" }),
+      ),
+    ),
+  );
+  modal.showModal();
+}
 function renderPage(older) {
   const chat = state.chats.find((c) => c.id === state.chat);
   if (!older) {
@@ -179,7 +236,14 @@ function renderPage(older) {
       h(
         "footer",
         null,
-        h("small", null, t("Saved on this device", "محفوظ على هذا الجهاز")),
+        state.context
+          ? link(
+              state.context.enabled
+                ? t("Context on", "السياق مفعّل")
+                : t("Context off", "السياق متوقف"),
+              editContext,
+            )
+          : h("small", null, t("Saved on this device", "محفوظ على هذا الجهاز")),
         returnButton(),
       ),
     );

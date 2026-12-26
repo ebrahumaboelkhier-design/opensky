@@ -27,7 +27,12 @@ async function smoke() {
   const chats = chatsWindow({
     BrowserWindow,
     ipcMain,
-    read: (...args) => memory.browse(...args),
+    read: (action, value) =>
+      memory.browse(action, value, {
+        id: "test",
+        label: "Offline sample",
+        limit: 1200,
+      }),
     restore: () => restored++,
   });
   async function open(lang) {
@@ -46,7 +51,7 @@ async function smoke() {
   assert.equal(await run("typeof window.sky"), "undefined");
   await run('journal.browse("workspace","Studio")');
   await run('journal.browse("chat","Captions")');
-  await run('document.querySelector("footer button").click()');
+  await run('document.querySelector("footer .pri").click()');
   for (let i = 0; i < 100 && !restored; i++) await delay(20);
   assert.equal(restored, 1);
   const client = { ask: async () => {} };
@@ -68,6 +73,30 @@ async function smoke() {
     true,
   );
   assert.equal(await read("document.documentElement.dir"), "ltr");
+  await read('document.querySelector("footer .quiet").click()');
+  assert.equal(
+    await read('document.querySelector("dialog input").checked'),
+    false,
+  );
+  await read(
+    'document.querySelector("dialog input").click();document.querySelector("dialog textarea").value="Captions only";document.querySelector("dialog form").requestSubmit()',
+  );
+  for (let i = 0; i < 100; i++) {
+    if (
+      await read(
+        'document.querySelector("footer .quiet")?.textContent==="Context on"',
+      )
+    )
+      break;
+    await delay(20);
+  }
+  const saved = memory.browse("list", null, {
+    id: "test",
+    label: "Offline sample",
+    limit: 1200,
+  }).context;
+  assert.equal(saved.enabled, true);
+  assert.equal(saved.pin, "Captions only");
   chats.destroy();
 }
 app.whenReady().then(async () => {

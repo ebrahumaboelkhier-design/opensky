@@ -406,7 +406,7 @@ class Subscription {
     if (this.closed) return;
     this.speech.push(bytes);
   }
-  async ask(text, audio, pending) {
+  async ask(text, audio, pending, context = "") {
     if (this.closed) return;
     const g = this.generation;
     const turnController =
@@ -468,7 +468,7 @@ class Subscription {
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
       audio
         ? { type: "audio", url: audio }
-        : { type: "text", text, text_elements: [] },
+        : { type: "text", text: context + text, text_elements: [] },
     ];
     const { turn } = await this.server.request("turn/start", {
       threadId: this.threadId,

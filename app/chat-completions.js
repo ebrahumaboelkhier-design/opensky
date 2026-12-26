@@ -108,7 +108,7 @@ class ChatCompletions {
     if (this.closed) return;
     this.speech.push(data);
   }
-  async ask(text, audio, pending) {
+  async ask(text, audio, pending, context = "") {
     if (this.closed) return;
     this.turn?.abort();
     const { label } = this.constructor;
@@ -159,12 +159,13 @@ class ChatCompletions {
         { role: "system", content: instructions + "\n" + this.preferences },
         ...this.history,
       ];
+      if (dialogue && context) dialogue.at(-1).content = context + text;
       const prompt = audio
         ? {
             type: "input_audio",
             input_audio: { format: "wav", data: audio.split(",")[1] },
           }
-        : { type: "text", text };
+        : { type: "text", text: context + text };
       this.unfinished = { text };
       const seen = new Set();
       const view = new View(this);

@@ -289,7 +289,7 @@ class LocalVision {
       throw Error("The local model stopped before finishing its reply.");
     return message.content;
   }
-  async ask(text, audio, pending) {
+  async ask(text, audio, pending, context = "") {
     if (this.closed) return;
     this.round?.abort();
     const round = (this.round = pending?.controller ?? new AbortController());
@@ -332,6 +332,7 @@ class LocalVision {
       const { studio } = this;
       const dialogue =
         !target && conversation(text, this.history, this.preferences);
+      if (dialogue && context) dialogue.at(-1).content = context + text;
       const messages =
         dialogue ||
         (target
@@ -358,7 +359,7 @@ class LocalVision {
         this.status("Looking…");
         const kind = await this.sort(text, signal);
         if (signal.aborted) return;
-        if (kind === "answer") return await this.look(text, signal);
+        if (kind === "answer") return await this.look(text, signal, context);
       }
       const view = new View(this);
       let box,
@@ -402,7 +403,9 @@ class LocalVision {
             " in this screenshot. Return only one [x,y] pair, normalized from 0 to 1000 with origin at the top left. No explanation or markdown."
           : retry ||
             mode ||
-            (i ? "Here is the updated screen. Continue only if needed." : text);
+            (i
+              ? "Here is the updated screen. Continue only if needed."
+              : context + text);
         retry = undefined;
         const annotated = hint ? hint + "\n" + prompt : prompt;
         messages.push(
@@ -532,7 +535,7 @@ class LocalVision {
     }
   }
   // A question about the screen. Nothing it says can become a click.
-  async look(text, signal) {
+  async look(text, signal, context = "") {
     const frame = await this.frame();
     if (signal.aborted) return;
     if (typeof frame !== "string" || !frame.startsWith("data:image/"))
@@ -551,7 +554,7 @@ class LocalVision {
             role: "user",
             content: [
               { type: "image_url", image_url: { url: this.sized(frame) } },
-              { type: "text", text },
+              { type: "text", text: context + text },
             ],
           },
         ],

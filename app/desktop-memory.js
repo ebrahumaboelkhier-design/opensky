@@ -1,4 +1,5 @@
-// Main process only. Nothing from this journal enters a provider request.
+// Main process only. Local storage does not imply consent to send history.
+const { contextFor } = require("./chat-context");
 const checkpoint = (text) => ({ kind: "checkpoint", text });
 
 function desktopMemory(options) {
@@ -46,8 +47,24 @@ function desktopMemory(options) {
     }
   }
   return {
-    browse(action = "list", value) {
+    browse(action = "list", value, target) {
       if (!db || active) throw Error("Journal not ready");
+      if (action === "context") {
+        if (
+          !target ||
+          value?.chat !== chat ||
+          value?.scope !== target.id ||
+          typeof value.enabled !== "boolean" ||
+          typeof value.pin !== "string" ||
+          value.pin.length > 600
+        )
+          throw Error("Invalid context settings");
+        db.savePreferences(workspace, chat, {
+          scope: value.enabled ? target.id : null,
+          pin: value.pin.trim(),
+        });
+        action = "list";
+      }
       if (action !== "list" && action !== "older") {
         ({ workspace, chat, revision } = db.change(
           { workspace, chat },
@@ -60,7 +77,17 @@ function desktopMemory(options) {
         chat,
         action === "older" ? value : undefined,
       );
+      const settings = db.preferences(workspace, chat);
       return {
+        context: target
+          ? {
+              scope: target.id,
+              label: target.label,
+              limit: target.limit,
+              enabled: settings.scope === target.id,
+              pin: settings.pin,
+            }
+          : null,
         workspace,
         chat,
         workspaces: db.workspaces(),
@@ -68,9 +95,25 @@ function desktopMemory(options) {
         events,
       };
     },
-    ask(client, input) {
+    ask(client, input, target) {
       settle("interrupted");
       const turn = { client };
+      let context = "";
+      if (db && target) {
+        try {
+          const settings = db.preferences(workspace, chat);
+          if (settings.scope === target.id)
+            context = contextFor(
+              db.excerpts(workspace, chat),
+              input,
+              target.limit,
+              settings.pin,
+            );
+        } catch {
+          // A failed read must not leak another chat or block the request.
+          context = "";
+        }
+      }
       if (db) {
         try {
           append({ kind: "user", text: input }, checkpoint("pending"));
@@ -82,7 +125,9 @@ function desktopMemory(options) {
       // Some realtime clients synchronously interrupt during ask().
       starting = true;
       try {
-        const result = client.ask(input);
+        const result = context
+          ? client.ask(input, undefined, undefined, context)
+          : client.ask(input);
         return Promise.resolve(result).catch((error) => {
           if (active === turn) settle("interrupted");
           throw error;

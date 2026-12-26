@@ -180,11 +180,11 @@ class Live {
     }
     this.cancel();
   }
-  async ask(text) {
+  async ask(text, _audio, _pending, context = "") {
     if (this.closed) return;
     this.interrupt();
     this.rounds = 0;
-    await this.respond(this.generation, text);
+    await this.respond(this.generation, context + text);
   }
   async respond(g, text) {
     if (this.closed || g !== this.generation) return;

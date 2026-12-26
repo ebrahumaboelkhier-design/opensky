@@ -203,3 +203,34 @@ article.user {
 article p {
   font-size: var(--size-lead);
 }
+.context-panel {
+  display: grid;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.context-panel strong {
+  color: var(--color-ice);
+  user-select: text;
+}
+.context-panel textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 86px;
+  padding: var(--space-3);
+  background: var(--color-well);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line);
+}
+.context-panel label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.context-panel input {
+  margin: 0;
+  width: auto;
+  accent-color: var(--color-ice);
+}
+.context-panel .row {
+  margin-top: var(--space-2);
+}

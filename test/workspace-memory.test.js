@@ -90,7 +90,7 @@ test("workspace isolation and cascade deletion", (t) => {
   a.close();
   const db = new DatabaseSync(file);
   assert.equal(db.prepare("SELECT count(*) AS n FROM events").get().n, 0);
-  db.exec("PRAGMA user_version=3");
+  db.exec("PRAGMA user_version=4");
   db.close();
   assert.throws(open, /Unsupported/);
 });
@@ -202,7 +202,9 @@ test("P02 migrates a populated P01 database and remembers each workspace's chat"
   previous.reply(client, "old reply");
   previous.close();
   const db = new DatabaseSync(file);
-  db.exec("DROP TABLE selections; PRAGMA user_version=1;");
+  db.exec(
+    "DROP TABLE context_settings; DROP TABLE selections; PRAGMA user_version=1;",
+  );
   db.close();
   const journal = desktopMemory(options);
   assert.match(journal.recall(), /old reply/);

@@ -353,7 +353,7 @@ class Gemini {
     };
     this.timer = setTimeout(expire, 30000);
   }
-  async ask(text) {
+  async ask(text, _audio, _pending, context = "") {
     if (this.closed) return;
     const turn = this.begin();
     turn.preparing = true;
@@ -371,8 +371,9 @@ class Gemini {
     turn.observed = true;
     turn.preparing = false;
     turn.asked = text;
+    turn.context = context;
     for (const message of this.wire.text(
-      hint ? hint + "\n" + text : text,
+      (hint ? hint + "\n" : "") + context + text,
       data,
     ))
       this.send(message);
@@ -519,7 +520,7 @@ class Gemini {
     turn.requestFrame = turn.requestVersion = undefined;
     this.expect(turn, turn.heard ?? turn.asked);
     const { hint, data } = view;
-    const text = hint ? hint + "\n" + turn.asked : turn.asked;
+    const text = (hint ? hint + "\n" : "") + (turn.context || "") + turn.asked;
     for (const message of this.wire.text(text, data)) this.send(message);
   }
   renewIfIdle() {
@@ -670,6 +671,7 @@ class Gemini {
       this.deadline(turn);
       turn.answered = false;
       turn.again = 0;
+      turn.context = "";
       turn.asked = nextStep;
       // The answer that asked for these steps may still be going on.
       turn.handed = turn.toolTurn;

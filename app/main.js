@@ -3176,6 +3176,20 @@ function configured() {
 // Whether the private AI needs long for a picture on this computer. It stays
 // true when the connection closes and opens again.
 const privatePace = { slow: false };
+const targets = new WeakMap();
+function contextTarget() {
+  if (!memory || !configured()) return;
+  const mode = provider();
+  const model = modelSettings(config, providerEnv)[mode];
+  const target = require("./chat-context").destination(
+    mode,
+    model,
+    config.customBaseUrl,
+  );
+  if (!target) return;
+  const name = mode === "custom" ? config.customBaseUrl : serviceName(mode);
+  return { ...target, label: name + " · " + (model || "Auto") };
+}
 function connect() {
   if (waylandOnly) throw Error(tr(localOnlyMessage));
   if (!configured())
@@ -3468,6 +3482,7 @@ function connect() {
     },
     arm,
   });
+  if (memory) targets.set(client, contextTarget());
   return (live = client);
 }
 ipcMain.handle("settings", (event) => {
@@ -3953,7 +3968,7 @@ async function computerCommand(task) {
 const chats = require("./chats-window").chatsWindow({
   BrowserWindow,
   ipcMain,
-  read: (action, value) => memory?.browse(action, value),
+  read: (action, value) => memory?.browse(action, value, contextTarget()),
   restore: () => show({ listen: false }),
 });
 function openChats() {
@@ -4182,7 +4197,7 @@ async function run(input, command) {
       const client = connect();
       const request =
         memory && !lesson && !voice
-          ? memory.ask(client, input)
+          ? memory.ask(client, input, targets.get(client))
           : client.ask(input);
       // Realtime starts its own epoch synchronously inside ask().
       const requestEpoch = epoch;

@@ -39,8 +39,8 @@ function openMemory({ directory, safeStorage, enabled = false }) {
     );
     atomic(() => {
       const [{ user_version: version }] = all("PRAGMA user_version");
-      if (version === 2) return;
-      if (version !== 0 && version !== 1)
+      if (version === 3) return;
+      if (![0, 1, 2].includes(version))
         throw Error("Unsupported memory schema");
       if (!version)
         db.exec(`
@@ -62,12 +62,19 @@ function openMemory({ directory, safeStorage, enabled = false }) {
         ) STRICT;
         CREATE INDEX checkpoints ON events(chat,revision) WHERE kind='checkpoint';
       `);
-      db.exec(`
+      if (version < 2)
+        db.exec(`
         CREATE TABLE selections (
           workspace TEXT PRIMARY KEY REFERENCES workspaces ON DELETE CASCADE,
           chat TEXT NOT NULL REFERENCES chats ON DELETE CASCADE
         ) STRICT;
-        PRAGMA user_version=2;
+      `);
+      db.exec(`
+        CREATE TABLE context_settings (
+          chat TEXT PRIMARY KEY REFERENCES chats ON DELETE CASCADE,
+          settings BLOB NOT NULL
+        ) STRICT;
+        PRAGMA user_version=3;
       `);
     });
   } catch (error) {
@@ -116,6 +123,59 @@ function openMemory({ directory, safeStorage, enabled = false }) {
     return seal(value.trim());
   }
   return {
+    preferences(workspace, chat) {
+      head(workspace, chat);
+      const [row] = all(
+        "SELECT settings FROM context_settings WHERE chat=?",
+        chat,
+      );
+      return row ? JSON.parse(read(row.settings)) : { scope: null, pin: "" };
+    },
+    savePreferences(workspace, chat, settings) {
+      head(workspace, chat);
+      run(
+        "INSERT OR REPLACE INTO context_settings VALUES (?,?)",
+        chat,
+        seal(JSON.stringify(settings)),
+      );
+    },
+    excerpts(workspace, chat) {
+      head(workspace, chat);
+      // Select a whole-turn boundary so an old reply cannot attach to the first request.
+      const rows = all(
+        "SELECT * FROM events WHERE chat=? ORDER BY revision DESC LIMIT 96",
+        chat,
+      ).reverse();
+      const start = rows.findIndex((row) => row.kind === "user");
+      if (start < 0) return [];
+      const recent = rows.slice(start);
+      // Sample earlier requests at a fixed cost regardless of the age of the chat.
+      // Include only complete turn starts. Never pair a reply with another request.
+      const older = [];
+      const stop = recent[0].revision;
+      const span = Math.ceil((stop - 1) / 12);
+      for (let from = 1; from < stop; from += span) {
+        const [question] = all(
+          "SELECT * FROM events WHERE chat=? AND revision>=? AND revision<? AND kind='user' ORDER BY revision LIMIT 1",
+          chat,
+          from,
+          Math.min(stop, from + span),
+        );
+        if (!question) continue;
+        older.push(question);
+        for (const next of all(
+          "SELECT * FROM events WHERE chat=? AND revision>? AND revision<? ORDER BY revision LIMIT 3",
+          chat,
+          question.revision,
+          stop,
+        )) {
+          if (next.kind === "user") break;
+          older.push(next);
+        }
+      }
+      recent.unshift(...older);
+      return recent.map(decode);
+    },
     change(current, action, value) {
       return atomic(() => {
         const { workspace, chat } = current;

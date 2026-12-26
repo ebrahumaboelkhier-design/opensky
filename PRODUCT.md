@@ -258,10 +258,25 @@ type `/chats`. This closes the live model connection. Create or rename
 workspaces and chats, filter chat titles and load earlier messages. Each
 workspace remembers its last selected chat. Opening the window after an
 upgrade keeps existing P01 history under Desktop → Typed. Use Write in bar
-to return and submit a new request. No saved text is automatically shared
-with a model. Arabic and English layouts are available.
+to return and submit a new request. Sharing saved text starts off. Arabic and English layouts are available.
 
 <img src="design/screens/bar-chats.jpg" width="500" alt="Local chats" />
+
+**Chat context (P03).** With memory enabled and a text provider configured,
+open `/chats`, choose a chat, select **Context off**, review the destination,
+optionally pin a note and enable sharing. Save and return to the bar. Later
+typed model requests include a local extractive summary of that chat. To
+revoke, use **Context on**, clear the checkbox and save.
+
+The summary favors the current task, first request, matching keywords,
+recent exchanges and interrupted work. It considers up to 96 recent events
+and samples up to 12 earlier turns. Excerpts can omit details. Pin important
+constraints and confirm the last step before repeating any action. The added
+text is capped at 1,200 UTF-8 bytes for the built-in local model, 2,400 for
+custom endpoints, Ollama and Studio, or 4,800 otherwise. These are conservative
+excerpt sizes, not token counts or a guarantee that a provider will accept the
+entire request. The full journal remains on the device. No background model
+call, task replay or summary of voice recordings is performed.
 
 **Follow-up questions.** With an API key, ChatGPT or your own server, Opensky remembers the conversation while the connection is open. With a key or your own server, that’s the last four questions and answers. A request you interrupt counts too, so “No, make it green” still makes sense. If you ask in English about something it just said, it can answer from memory without another picture of your screen.
 

@@ -278,7 +278,7 @@ The journal is off unless launched with `--workspace-memory`. When enabled,
 typed requests dispatched to a model (including retry prompts) and final
 text replies may contain private information. Do not enter secrets. Voice,
 local shortcuts, workflow learning, raw tool events, screenshots and audio
-are excluded. The journal does not populate provider prompts. The local
+are excluded. Sharing prior messages is a separate per-chat choice. The local
 `/memory` reply can be seen by anyone with access to this desktop.
 
 Electron safeStorage protects text fields. IDs, sequence numbers, event
@@ -292,5 +292,18 @@ The P02 window can read local chat history, change the current selection
 and create or rename entries. Only its own main frame may access that
 bridge. It cannot approve an action or submit a model request. Opening it
 stops the live session. The most recent selection is stored as IDs.
-The first P02 launch migrates schema 1 to 2. Keep a backup of the closed
+P02 migrates schema 1 to 2 and P03 upgrades it to 3. Keep a backup of the closed
 database before upgrading if you need to return to P01.
+
+### Context sharing (P03)
+
+Sharing starts off and applies only to the selected chat and destination.
+The stored choice survives restarts. It matches the provider, configured model
+(including Auto) and custom API root. It does not identify an account, key,
+or the underlying model selected by Auto or a third-party gateway. Disable
+sharing before changing accounts on the same connection. Enabling another
+destination replaces the previous choice. Earlier turns can include text from
+other providers in this chat. A heuristic skips some credential-like strings,
+but cannot reliably detect private information. Do not type or pin secrets.
+Turning sharing off prevents future journal injection. It cannot withdraw
+content already sent or change the provider's normal session retention.
