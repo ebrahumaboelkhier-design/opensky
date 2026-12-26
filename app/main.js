@@ -4647,6 +4647,39 @@ ipcMain.on("command", (event, input, editor) => {
   if (/^\/wake-(name|save|reset)(?:\s|$)/u.test(input.trim()))
     return manageWake(input.trim());
   if (hands?.host.testing || hands?.recovering || startingHands) return;
+  if (/^\/demo(?:-clear)?(?:\s|$)/i.test(input.trim())) {
+    if (
+      editor !== undefined ||
+      busy ||
+      voice ||
+      lesson ||
+      reviewing() ||
+      setup?.active ||
+      waylandOnly ||
+      windowOnly.active ||
+      numbers.active
+    )
+      return;
+    if (!tasks || !memory)
+      return end("note", "Start with --parallel-tasks and --workspace-memory.");
+    try {
+      request = null;
+      if (input.trim() === "/demo-clear") {
+        memory.clearDemo();
+        return end("reply", "Demonstration cleared.");
+      }
+      const command = input.trim().replace(/^\/demo\s+/i, "");
+      const plan = memory.demoPlan(command),
+        store = memory.planStore();
+      store.save(plan);
+      return run(command, undefined, { plan, store });
+    } catch {
+      return end(
+        "note",
+        "Use /demo open chrome. Check /plan or clear eight steps with /demo-clear.",
+      );
+    }
+  }
   if (/^\/skill-/i.test(input.trim())) {
     if (
       editor !== undefined ||
@@ -4788,7 +4821,7 @@ ipcMain.on("command", (event, input, editor) => {
       if (!body) return end("reply", plans.describe(old));
       if (
         op === "/plan" &&
-        old?.skillId &&
+        (old?.skillId || old?.demo) &&
         !["completed", "cancelled"].includes(old.state)
       )
         return end("reply", plans.describe(old));
@@ -5067,7 +5100,11 @@ async function run(input, command, localPlan, review, micAudio) {
               check();
               guard.localLaunch = undefined;
               let at, before;
-              if (plan.skillId && step.action === "scroll" && !compositor) {
+              if (
+                (plan.skillId || plan.demo) &&
+                step.action === "scroll" &&
+                !compositor
+              ) {
                 check.skillScroll = (point) => {
                   at = point;
                 };
@@ -5111,7 +5148,14 @@ async function run(input, command, localPlan, review, micAudio) {
         })
         .catch(() => false);
       if (token === epoch)
-        finish(ok ? tr("Done") : plans.describe(plan), ok ? "done" : "reply");
+        finish(
+          ok
+            ? plan.demo
+              ? "Recorded · " + plan.commands[0] + " · /chats"
+              : tr("Done")
+            : plans.describe(plan),
+          ok ? "done" : "reply",
+        );
     } else if (saved) {
       await delay(35);
       if (token !== epoch) return;

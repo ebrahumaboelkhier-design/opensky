@@ -2025,3 +2025,29 @@ test("R7 hands-free voice journaling requires opt-in and stores the active trans
   }
   assert.deepEqual(calls, [["describe this", true]]);
 });
+test("R8 bar keeps invalid demonstration commands local and supports draft reset", async (t) => {
+  const observed = [];
+  const memory = {
+    demoPlan: (s) => {
+      observed.push(s);
+      throw Error("Unsupported");
+    },
+    clearDemo: () => observed.push("cleared"),
+    cancel() {},
+  };
+  const bar = loadCommand(
+    t,
+    class {
+      constructor() {
+        assert.fail("Unexpected provider");
+      }
+    },
+    {},
+    () => ({ x: 0, y: 0 }),
+    { parallel: true, memory },
+  );
+  await bar({}, "/demo type password");
+  await bar({}, "/demo-clear");
+  assert.deepEqual(observed, ["type password", "cleared"]);
+  bar.stop();
+});

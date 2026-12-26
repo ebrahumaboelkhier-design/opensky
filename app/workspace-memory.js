@@ -326,6 +326,34 @@ function openMemory({ directory, safeStorage, enabled = false }) {
             slot,
             seal(JSON.stringify(plan)),
           );
+          // A power loss cannot commit a demonstration without its draft.
+          if (
+            slot === "local" &&
+            plan?.demo &&
+            plan.state === "completed" &&
+            plan.next === 1
+          ) {
+            const [saved] = all(
+              "SELECT body FROM local_plans WHERE chat=? AND slot='demo'",
+              chat,
+            );
+            const draft = saved
+              ? JSON.parse(read(saved.body))
+              : { commands: [] };
+            if (draft.last === plan.id) return false;
+            if (draft.commands.length >= 8 || plan.commands.length !== 1)
+              throw Error("Invalid demo");
+            const next = {
+              last: plan.id,
+              commands: [...draft.commands, plan.commands[0]],
+            };
+            run(
+              "INSERT OR REPLACE INTO local_plans VALUES(?,'demo',?)",
+              chat,
+              seal(JSON.stringify(next)),
+            );
+            return true;
+          }
           return;
         }
         const [row] = all(

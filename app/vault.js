@@ -1,4 +1,4 @@
-// One serial scan per search, scoped before decryption. Cached vectors and
+// First scan builds a bounded sparse index in RAM. Cached vectors and
 // documents use the same OS protection as chat messages.
 const { clean } = require("./chat-context");
 const { setImmediate: yieldTurn } = require("node:timers/promises");
@@ -65,7 +65,22 @@ function vault({ db, run, all, read, seal, atomic }) {
  CREATE TABLE IF NOT EXISTS workspace_skills(id TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces ON DELETE CASCADE, body BLOB NOT NULL) STRICT;
  CREATE INDEX IF NOT EXISTS skill_scope ON workspace_skills(workspace);
  CREATE TABLE IF NOT EXISTS vault_vectors(chat TEXT NOT NULL, revision INTEGER NOT NULL, model TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY(chat,revision,model), FOREIGN KEY(chat,revision) REFERENCES events(chat,revision) ON DELETE CASCADE) STRICT;`);
+  let index;
+  const knowledge = require("./knowledge").knowledge({
+    db,
+    all,
+    run,
+    read,
+    seal,
+    atomic,
+    lexical,
+  });
   return {
+    ...knowledge,
+    clearIndex() {
+      index = undefined;
+      knowledge.clearKnowledge();
+    },
     pendingSkills(w) {
       return all(
         "SELECT p.chat,p.body FROM local_plans p JOIN chats c ON c.id=p.chat WHERE c.workspace=? AND p.slot='local'",
@@ -128,7 +143,12 @@ function vault({ db, run, all, read, seal, atomic }) {
       const [q] = await embed([query]);
       const terms = model ? null : new Map(q);
       const best = [];
-      let cursor = 0;
+      const stamp = all("PRAGMA data_version")[0].data_version;
+      if (!model && (!index || index.w !== w || index.stamp !== stamp))
+        index = { w, stamp, cursor: 0, terms: new Map(), size: 0 };
+      let sparse = !model && index.terms ? index : null;
+      let cursor = sparse?.cursor || 0;
+
       const page =
         db.prepare(`SELECT e.rowid AS cursor,e.chat,e.revision,e.kind,e.created,e.body,v.body AS vector
  FROM events e CROSS JOIN chats c ON c.id=e.chat LEFT JOIN vault_vectors v ON v.chat=e.chat AND v.revision=e.revision AND v.model=?
@@ -160,10 +180,25 @@ function vault({ db, run, all, read, seal, atomic }) {
             }
           });
         for (const r of batch) {
-          if (r.chat === related?.chat && r.revision === related.revision)
-            continue;
           const v = r.fresh || JSON.parse(read(r.vector));
-          if (!v.length) continue;
+          if (sparse) {
+            if (sparse.size + v.length > 300000) {
+              sparse.terms = null;
+              return this.search(w, query, { signal, related });
+            }
+            for (const [word, x] of v) {
+              if (!sparse.terms.has(word)) sparse.terms.set(word, []);
+              sparse.terms.get(word).push([r.cursor, x]);
+            }
+            sparse.size += v.length;
+            sparse.cursor = r.cursor;
+            continue;
+          }
+          if (
+            !v.length ||
+            (r.chat === related?.chat && r.revision === related.revision)
+          )
+            continue;
           if (model && v.length !== q.length)
             throw Error("Embedding dimensions changed");
           const score = model
@@ -183,6 +218,36 @@ function vault({ db, run, all, read, seal, atomic }) {
           if (best.length > 30) best.pop();
         }
         await yieldTurn();
+      }
+      if (sparse) {
+        const scores = new Map();
+        for (const [word, qWeight] of q)
+          for (const [id, x] of sparse.terms.get(word) || [])
+            scores.set(id, (scores.get(id) || 0) + qWeight * x);
+        const ranked = [...scores]
+          .sort((a, b) => b[1] - a[1] || b[0] - a[0])
+          .slice(0, 31);
+        for (const [id, score] of ranked) {
+          const [r] = all(
+            "SELECT e.* FROM events e JOIN chats c ON c.id=e.chat WHERE e.rowid=? AND c.workspace=?",
+            id,
+            w,
+          );
+          if (
+            !r ||
+            (r.chat === related?.chat && r.revision === related.revision)
+          )
+            continue;
+          best.push({
+            chat: r.chat,
+            revision: r.revision,
+            created: r.created,
+            kind: r.kind,
+            text: read(r.body).slice(0, 280),
+            score,
+          });
+          if (best.length === 30) break;
+        }
       }
       return best;
     },

@@ -21,7 +21,10 @@ function chatsWindow({ BrowserWindow, ipcMain, read, restore }) {
     if (!owns(event)) return;
     draft =
       typeof value === "string" &&
-      /^\/skill-(run|resume|verified) [\p{L}\p{M}\p{N} _-]{1,40}$/u.test(value)
+      (/^\/review-task #[1-9]\d{0,12}$/.test(value) ||
+        /^\/skill-(run|resume|verified) [\p{L}\p{M}\p{N} _-]{1,40}$/u.test(
+          value,
+        ))
         ? value
         : undefined;
     win.close();

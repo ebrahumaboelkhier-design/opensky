@@ -1620,3 +1620,54 @@ workspace memory. Use `/skill-import` once in the desired workspace to copy it.
 
 Run `node --test test/f04-r7.test.js test/typed-command.test.js test/f02.test.js`
 and `electron scripts/smoke-chats.js` in an isolated desktop session.
+
+## F04 R8 — knowledge map and recovery
+
+Start with `npm start -- . --workspace-memory --parallel-tasks`. Add
+`--wake-word --voice-memory` for hands-free model turns. R7's optional local
+Omni and Ollama flags still apply. With the microphone off, type `/chats`.
+
+- **MAP-1**. Choose Save to map below an event. Review the first 600
+  characters, add a project or file label and optionally link a workspace
+  skill. Open Memory → Knowledge map to filter, select, edit, pin or delete
+  these copies. Five cards appear per page. Select a chat to open it, a
+  card to see its details, a topic to filter, or a skill to inspect it.
+  A file label never opens a file. Go to source jumps to the original event.
+- **MAP-2**. Mark a card as eligible only if its text may be shared. In the
+  receiving chat, enable context and automatic workspace retrieval for the
+  selected destination. On the next supported model request, up to three
+  eligible card excerpts can be included within the destination's byte
+  budget. Pinned cards receive priority even on unrelated requests. Matches
+  use normalized word vectors from card text and topic. Skill definitions,
+  topic labels and other chat transcripts are excluded from this lookup.
+  Existing chat context settings alone do not enable the new lookup.
+- **MAP-3**. Memory → Activity shows an interrupted or uncertain typed
+  task, its last attempted step and its source. Check sharing after a
+  model switch. Prepare review drafts `/review-task #N`. Check the screen
+  before submitting it. The TASK-7 review is read-only. Give a fresh
+  instruction after checking which effects actually happened.
+- **DEMO-1**. In the idle bar submit `/demo open chrome` then
+  `/demo open calculator` separately. Each performs one actual guarded
+  action. Only a confirmed step enters the encrypted chat draft. Use
+  `/plan` to inspect ambiguity before continuing. In Skills, review up to
+  eight recorded steps, name and save a new skill. Use `/demo-clear` to
+  clear the draft. Demonstrations use the R7 local vocabulary. They never
+  monitor unrelated activity or record a stream of clicks or keystrokes.
+
+### Index evaluation
+
+R8 retains SQLite for encrypted storage. An in-process inverted index
+accelerates repeated word-vector searches, adding new events incrementally.
+At 300,000 term occurrences it falls back to a full scan for that workspace.
+Dense semantic searches remain exact scans. No Chroma service or second
+persistent store is required. A [Chroma deployment](https://docs.trychroma.com/docs/overview/introduction)
+remains a candidate for larger dense collections, pending a measured comparison
+including service startup, memory, deletion and encryption requirements.
+
+Run `node scripts/bench-vault.js` on each revision using the same script.
+It verifies the source revision for 16 distinct single-number queries over
+10,000 synthetic short Arabic events. A reversible test stub replaces the
+OS key store. In one local comparison, R7 and R8 first searches took
+335.32 and 417.91 ms respectively. Median time over the next 15 searches
+was 94.56 and 0.19 ms. These timings exclude model inference, voice,
+rendering and real key store costs. See [R8 tests](test/f04-r8.test.js).

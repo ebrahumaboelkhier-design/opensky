@@ -456,3 +456,25 @@ local service and a locally installed model. Redirects and declared remote
 models are rejected. The credential filter cannot detect every secret.
 Use a distinct model tag after replacing model weights. Historical vector
 entries stay with their source events. Results are navigation aids only.
+
+### F04 R8 — workspace knowledge and demonstrations
+
+Card bodies, labels, sharing choices, skill references and demonstration
+drafts use safeStorage. Source IDs, revisions, edit versions and slot names
+are visible metadata. The process can hold decrypted terms and eligible
+cards in RAM while the workspace is active. Switching workspaces drops
+the search indexes. No external vector service is started by R8.
+
+Sharing requires an eligible card AND automatic retrieval enabled for a
+specific destination in a receiving chat. This may include future eligible
+cards from any chat in the same workspace. Only allow non-sensitive text.
+A pinned eligible card may be shared even without a match. Removing a card
+affects subsequent retrieval. It leaves original messages, past provider
+requests, replies and ordinary chat context in place. Remove or disable
+other sources separately. No card can authorize an action.
+
+A /demo command executes one local step. The draft and completed plan are
+committed together. R7 verification and cancellation rules still apply.
+Opening a recovery panel, graph node or demonstration draft never submits
+provider input. The recovery command requires explicit bar submission and
+existing TASK-7 checks.

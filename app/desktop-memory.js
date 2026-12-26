@@ -92,7 +92,7 @@ function desktopMemory(options) {
       if (!db || active) throw Error("Journal not ready");
       search?.abort();
       let focus;
-      if (["vault", "skill", "jump"].includes(action)) {
+      if (["vault", "skill", "jump", "card"].includes(action)) {
         if (value?.workspace !== workspace || value?.chat !== chat)
           throw Error("Stale view");
         if (action === "vault") {
@@ -106,7 +106,8 @@ function desktopMemory(options) {
               : undefined,
           });
         }
-        if (action === "skill") changeSkill(value);
+        if (action === "card") db.changeCard(workspace, chat, value);
+        else if (action === "skill") changeSkill(value);
         else {
           const limit = db.page(workspace, value.target).at(-1)?.revision;
           if (
@@ -137,11 +138,15 @@ function desktopMemory(options) {
           throw Error("Invalid context settings");
         db.savePreferences(workspace, chat, {
           scope: value.enabled ? target.id : null,
+          ...(value.enabled && value.retrieve === true
+            ? { retrieve: true }
+            : {}),
           pin: value.pin.trim(),
         });
         action = "list";
       }
       if (action !== "list" && action !== "older") {
+        if (["workspace", "openWorkspace"].includes(action)) db.clearIndex();
         ({ workspace, chat, revision } = db.change(
           { workspace, chat },
           action,
@@ -160,6 +165,13 @@ function desktopMemory(options) {
       const settings = db.preferences(workspace, chat);
       return {
         focus,
+        cards: db.cards(workspace),
+        demonstration: options.tasks
+          ? db.localPlan(workspace, chat, undefined, "demo")?.commands
+          : undefined,
+        recovery: options.tasks
+          ? db.localPlan(workspace, chat, undefined, "model")
+          : null,
         skills: db.skills(workspace),
         pendingSkills: db.pendingSkills(workspace),
         plan: db.localPlan(workspace, chat),
@@ -170,6 +182,9 @@ function desktopMemory(options) {
               label: target.label,
               limit: target.limit,
               enabled: settings.scope === target.id,
+              ...(settings.retrieve && settings.scope === target.id
+                ? { retrieve: true }
+                : {}),
               pin: settings.pin,
             }
           : null,
@@ -193,6 +208,7 @@ function desktopMemory(options) {
               input,
               target.limit,
               settings.pin,
+              settings.retrieve ? db.retrieve(workspace, input) : [],
             );
         } catch {
           // A failed read must not leak another chat or block the request.
@@ -348,6 +364,25 @@ function desktopMemory(options) {
         .filter(Boolean)
         .join("\n");
     },
+    clearDemo() {
+      if (!db || active || !options.tasks) throw Error("Unavailable");
+      db.localPlan(workspace, chat, { commands: [] }, "demo");
+    },
+    demoPlan(input) {
+      if (!db || active || !options.tasks) throw Error("Unavailable");
+      const old = db.localPlan(workspace, chat);
+      const prior =
+        db.localPlan(workspace, chat, undefined, "demo")?.commands || [];
+      const plan = require("./local-plan").createPlan(input);
+      if (
+        !plan ||
+        plan.commands.length !== 1 ||
+        prior.length >= 8 ||
+        (old && !["completed", "cancelled"].includes(old.state))
+      )
+        throw Error("Pending or invalid demonstration");
+      return { ...plan, demo: true };
+    },
     planStore() {
       if (!db) throw Error("Journal not ready");
       const w = workspace,
@@ -364,7 +399,8 @@ function desktopMemory(options) {
               .some((p) => p.id === plan.skillId && p.chat !== c)
           )
             throw Error("Skill pending in another chat");
-          db.localPlan(w, c, plan);
+          if (db.localPlan(w, c, plan) === true)
+            note("Demo · " + plan.commands[0]);
           if (plan.skillId)
             note(
               "Skill · " +

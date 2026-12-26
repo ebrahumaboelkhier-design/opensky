@@ -137,6 +137,40 @@ async function smoke() {
     await read('document.querySelector(".matched p").textContent'),
     "<b>Sample text</b>",
   );
+  await read('document.querySelector(".matched [data-save-card]").click()');
+  await read(
+    'document.querySelector(".card-form textarea").value="Captions in Arabic";document.querySelector(".card-form input").value="Studio";document.querySelector(".card-form select").selectedIndex=1;document.querySelector(".card-form").requestSubmit()',
+  );
+  await waitFor(".vertex");
+  assert.equal(await read('document.querySelectorAll(".vertex").length'), 4);
+  assert.equal(
+    await read('document.querySelector(".links-panel p").textContent'),
+    "Captions in Arabic",
+  );
+  assert.equal(
+    await read(
+      'document.querySelector(".graph-field").scrollWidth<=document.querySelector(".graph-field").clientWidth',
+    ),
+    true,
+  );
+  await read('document.querySelector(".links-panel .quiet").click()');
+  await read(
+    'document.querySelector(".card-form textarea").value="Edited memory"; document.querySelector(".card-form").requestSubmit()',
+  );
+  await waitFor(".links-panel p");
+  for (
+    let i = 0;
+    i < 100 &&
+    (await read('document.querySelector(".links-panel p")?.textContent')) !==
+      "Edited memory";
+    i++
+  )
+    await delay(20);
+  assert.equal(memory.browse().cards[0].text, "Edited memory");
+  await read(
+    'document.querySelector(".links-panel .row:last-child button").click()',
+  );
+  await waitFor(".matched");
   chats.destroy();
 }
 app.whenReady().then(async () => {
