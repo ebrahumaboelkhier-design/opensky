@@ -779,3 +779,39 @@ test("a model in Studio pauses after 20 rounds instead of calling it a failure",
   assert.equal(acted.length, 20);
   assert.deepEqual(errors, [longPause]);
 });
+for (const provider of ["ollama", "studio"]) {
+  test(
+    "R6: small " +
+      provider +
+      " vision rejects truncated yet valid-looking actions",
+    async () => {
+      const payloads = [];
+      const { client } = setup(
+        { provider, model: "small-vision", act: assert.fail },
+        async (_, req) => {
+          payloads.push(JSON.parse(req.body));
+          const message = {
+            content: '{"steps":[{"action":"scroll","dy":100}]}',
+          };
+          return ok(
+            provider === "studio"
+              ? { choices: [{ message, finish_reason: "length" }] }
+              : { message, done: true, done_reason: "length" },
+          );
+        },
+      );
+      await assert.rejects(
+        client.complete([], false, new AbortController().signal),
+        /before finishing/,
+      );
+      assert.equal(payloads.length, 1);
+      assert.equal(
+        provider === "studio"
+          ? payloads[0].chat_template_kwargs.enable_thinking
+          : payloads[0].think,
+        false,
+      );
+      client.close();
+    },
+  );
+}

@@ -464,9 +464,13 @@ async function attachMicrophone(session, v, deviceId) {
     return audioFailed();
   track.onended = audioFailed;
   const pinned = session.hands && track.getSettings?.().deviceId;
+  const group = session.hands && track.getSettings?.().groupId;
+  let mutedSince = null;
   function checkDevice() {
     if (v !== version || !pinned || retired) return;
-    if (track.getSettings?.().deviceId !== pinned) audioFailed();
+    const current = track.getSettings?.();
+    if (current?.deviceId !== pinned || (group && current?.groupId !== group))
+      audioFailed();
   }
   let retired = false;
   if (pinned && navigator.mediaDevices.addEventListener) {
@@ -487,7 +491,7 @@ async function attachMicrophone(session, v, deviceId) {
     )
       return audioFailed();
     retired = true;
-    sky.send("next", "voice-stall");
+    sky.send("next", "voice-stall", session.captureId);
     show("working", tr("Starting voice…"));
     try {
       const permission = await navigator.permissions.query({
@@ -510,11 +514,37 @@ async function attachMicrophone(session, v, deviceId) {
   // Even complete silence produces a block every 20 ms. Start the deadline
   // after permission is granted, and avoid scheduling a timer per block.
   let lastBlock = performance.now();
+  if (session.hands) {
+    const mute = () => {
+      if (retired || v !== version || mutedSince !== null) return;
+      mutedSince = performance.now();
+      sky.send("next", "voice-stall", session.captureId);
+    };
+    track.onmute = mute;
+    track.onunmute = () => {
+      if (retired || v !== version || mutedSince === null) return;
+      checkDevice();
+      if (v !== version) return;
+      if (
+        !pinned ||
+        ["default", "communications"].includes(pinned) ||
+        performance.now() - mutedSince >= 12000
+      )
+        return audioFailed();
+      mutedSince = null;
+      lastBlock = performance.now();
+    };
+    if (track.muted) mute();
+  }
   function checkAudio() {
     if (v !== version) return;
     checkDevice();
     if (v !== version) return;
-    const remaining = 5000 - (performance.now() - lastBlock);
+    const remaining =
+      mutedSince !== null
+        ? 12000 - (performance.now() - mutedSince)
+        : 5000 - (performance.now() - lastBlock);
+    if (mutedSince !== null && remaining <= 0) return audioFailed();
     if (remaining <= 0) return restore();
     audioTimer = setTimeout(checkAudio, remaining);
   }
@@ -531,6 +561,8 @@ async function attachMicrophone(session, v, deviceId) {
     if (retired || !voice || v !== version) return;
     if (data?.byteLength !== rate / 25) return audioFailed();
     if (pinned && track.readyState === "ended") return audioFailed();
+    if (session.hands && track.muted) track.onmute();
+    if (mutedSince !== null) return;
     lastBlock = performance.now();
     if (!audioReady) {
       audioReady = true;

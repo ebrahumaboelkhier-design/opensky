@@ -1547,3 +1547,36 @@ old results. Never replay an interrupted click or request automatically.
 [Wake matching](app/wake-word.js) and [session logic](app/hands-free.js)
 are independent of Electron. Android must supply microphone permissions,
 PCM, the local recognizer, lifecycle, playback and connectivity events.
+
+## F04 R6 — headset interruptions and one reusable local skill
+
+In hands-free modes, a track mute clears the in-progress utterance and
+returns to standby. Audio during mute is discarded. Resume on the same
+identified input within 12 seconds, then use the wake name again. A new
+device, changed group, ambiguous default on unmute, expired mute or ended
+track stops capture. Select the intended mic in the OS and restart listening.
+A device notification does not authorize switching to another microphone.
+
+When speech recognition falls behind, preserve up to two waiting clips in
+order. A third waiting clip cancels recognition and returns to standby.
+A recognized pause clears the remainder. No deferred action is replayed.
+
+Start with --parallel-tasks (optionally also --wake-word). With the mic off,
+teach a single reusable sequence by typing these commands separately:
+
+    /skill-learn صباح = افتح الحاسبة وبعدين افتح كروم
+    /skill-show
+    /skill-run صباح
+    /skill-forget صباح
+
+Only the same 1–8 literal launch and scroll commands accepted by /plan
+can be learned. Learning and showing never execute a step. Run creates
+a fresh plan, checks for unfinished work and uses existing desktop guards.
+Forget by exact name before replacing a skill.
+
+Hardware checks still needed on Windows: record the selected input and
+headset profile, try a short mute, long mute and unplug during speech.
+Verify standby or stop, then check for late commands. Compare repeated
+wake phrases, similar names and speaker playback at normal working volume.
+Measure missed wakes and false activations separately. Use synthetic samples
+and a test desktop, and never include recordings or device IDs in reports.

@@ -537,3 +537,36 @@ test("model recovery records attempts only, scoped by active client and chat", a
   db.browse("chat", "Second");
   assert.equal(db.report(), "No saved request.");
 });
+test("R6: replay an explicitly taught skill twice via independent verified plans", async () => {
+  const { skill } = require("../app/local-skill");
+  const { createPlan, executePlan } = require("../app/local-plan");
+  const { TaskEngine } = require("../app/task-engine");
+  const { save } = skill("/skill-learn تصفح = open chrome then scroll down");
+  const events = [],
+    ids = new Set();
+  for (let i = 0; i < 2; i++) {
+    const plan = createPlan(
+      skill("/skill-run تصفح", JSON.parse(JSON.stringify(save))).source,
+    );
+    ids.add(plan.id);
+    const ok = await executePlan(new TaskEngine(), plan, {
+      signal: new AbortController().signal,
+      current: () => true,
+      save: () => {},
+      act: async (step) => {
+        events.push(step.action);
+        return true;
+      },
+    });
+    assert.equal(ok, true);
+  }
+  assert.equal(ids.size, 2);
+  assert.deepEqual(events, ["open", "scroll", "open", "scroll"]);
+  assert.equal(
+    skill("/skill-run تصفح", {
+      ...save,
+      commands: ["open chrome then scroll down"],
+    }).source,
+    undefined,
+  );
+});

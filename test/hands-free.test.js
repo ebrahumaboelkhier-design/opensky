@@ -382,3 +382,95 @@ test(
     assert.deepEqual(sent, ["/inference", "/health", "/inference"]);
   },
 );
+test("R6: two simulated hours of idle noise, wake, echo and pause remain bounded", async (t) => {
+  const { Room } = require("../app/speech");
+  const room = new Room(10);
+  let n = 0,
+    paused = 0,
+    now = 0;
+  const turns = [];
+  const v = new HandsFree(
+    host({
+      now: () => now,
+      label: "سما",
+      loud: (b) => room.loud(Buffer.from(b), true),
+      recognize: async () => {
+        n++;
+        return "يا سما سؤال";
+      },
+      command: (x) => turns.push(x),
+      interrupt: () => paused++,
+    }),
+    "wake",
+  );
+  const blocks = Array.from(
+    { length: 32 },
+    (_, i) => new Int16Array(320).fill(i * 6).buffer,
+  );
+  const begin = performance.now();
+  for (let i = 0; i < 360000; i++) {
+    v.push(blocks[i % 32]);
+    now += 20;
+    if (i % 3000 === 0) {
+      assert.ok(v.parts.length <= 10);
+      assert.ok(room.levels.length <= 150);
+    }
+  }
+  t.diagnostic(
+    "360000 idle blocks in " + Math.round(performance.now() - begin) + " ms",
+  );
+  assert.equal(n, 0);
+  assert.equal(v.armed, true);
+  clip(v);
+  await tick();
+  assert.deepEqual(turns, ["سؤال"]);
+  v.echo.remember("يا سما افتح كروم");
+  v.accept("يا سما افتح كروم");
+  v.accept("استنى");
+  assert.equal(paused, 1);
+  assert.equal(turns.length, 1);
+  v.close();
+});
+test("R6: a pending pause wins over a later command while Whisper is busy", async () => {
+  const pending = Promise.withResolvers(),
+    events = [];
+  let i = 0;
+  const v = new HandsFree(
+    host({
+      recognize: async () => [pending.promise, "pause", "open chrome"][i++],
+      command: (s) => events.push(s),
+      interrupt: () => events.push("paused"),
+    }),
+    "continuous",
+  );
+  clip(v);
+  clip(v);
+  clip(v);
+  pending.resolve("");
+  await tick();
+  assert.deepEqual(events, ["paused"]);
+  assert.equal(i, 2);
+  assert.equal(v.queue.length, 0);
+  v.close();
+});
+test("R6: overload drops the whole backlog and invalidates delayed recognition", async () => {
+  const lost = Promise.withResolvers();
+  let signal;
+  const v = new HandsFree(
+    host({
+      recognize: async (_, s) => {
+        signal = s;
+        return lost.promise;
+      },
+      command: assert.fail,
+    }),
+    "continuous",
+  );
+  for (let i = 0; i < 4; i++) clip(v);
+  assert.equal(signal.aborted, true);
+  assert.equal(v.armed, true);
+  assert.equal(v.queue.length, 0);
+  lost.resolve("OpenSky open Chrome");
+  await tick();
+  v.close();
+});

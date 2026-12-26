@@ -250,3 +250,40 @@ test("R5: read-only Omni does not expose tools on a wake transcript without audi
   assert.ok(!JSON.stringify(packets[0]).includes("input_audio"));
   bot.close();
 });
+test("R6: interrupted local Omni HTTP reply cannot run tools or enter history", async () => {
+  const { bot, done, errors } = gateway(false, {});
+  const sent = Promise.withResolvers(),
+    finish = Promise.withResolvers();
+  bot.request = async (_, options) => {
+    sent.resolve(options);
+    return finish.promise;
+  };
+  const task = bot.ask(null, wave(Buffer.alloc(32000), 16000));
+  const { signal, body } = await sent.promise;
+  assert.match(body, /input_audio/);
+  assert.match(body, /image_url/);
+  bot.interrupt();
+  assert.equal(signal.aborted, true);
+  finish.resolve(
+    Response.json({
+      choices: [
+        {
+          message: {
+            content: "stale",
+            tool_calls: [
+              {
+                id: "tool",
+                function: { name: "desktop", arguments: '{"steps":[]}' },
+              },
+            ],
+          },
+        },
+      ],
+    }),
+  );
+  await task;
+  assert.deepEqual(done, []);
+  assert.deepEqual(errors, []);
+  assert.ok(!JSON.stringify(bot.history).includes("stale"));
+  bot.close();
+});

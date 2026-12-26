@@ -47,6 +47,7 @@ function transient(message) {
   );
 }
 class HandsFree {
+  queue = [];
   parts = [];
   loud = 0;
   quiet = 0;
@@ -64,7 +65,7 @@ class HandsFree {
     this.parts = [];
     this.loud = this.quiet = 0;
     this.revision++;
-    this.next = null;
+    this.queue.length = 0;
     this.pending?.abort();
     this.pending = null;
   }
@@ -111,7 +112,9 @@ class HandsFree {
     if (count < 4) return;
     // Keep chronological order across a slow wake and the following phrase.
     if (this.pending) {
-      this.next = clip;
+      // Never replace a waiting interruption with a later utterance.
+      if (this.queue.length >= 2) return this.sleep();
+      this.queue.push(clip);
       return;
     }
     void this.hear(clip);
@@ -139,8 +142,7 @@ class HandsFree {
     } finally {
       if (this.pending === controller) {
         this.pending = null;
-        const next = this.next;
-        this.next = null;
+        const next = this.queue.shift();
         if (next && !this.closed) void this.hear(next);
       }
     }

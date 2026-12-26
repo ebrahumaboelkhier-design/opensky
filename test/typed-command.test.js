@@ -1956,3 +1956,26 @@ test("R5: remote custom API cannot start the local Omni path", async (t) => {
   assert.equal(await bar.listen(), undefined);
   assert.equal(clients.length, 0);
 });
+test("R6: local skill saves only validated commands, rejects overwrite and forgets by name", async (t) => {
+  const saved = [];
+  const bar = loadCommand(t, class {}, {}, () => ({ x: 0, y: 0 }), {
+    parallel: true,
+    wakeStore: (c) => saved.push(c),
+  });
+  await bar({}, "/skill-learn شغل = type password");
+  assert.equal(saved.length, 0);
+  await bar({}, "/skill-learn شغل = افتح كروم وبعدين انزل تحت");
+  assert.deepEqual(saved[0].localSkill, {
+    name: "شغل",
+    commands: ["افتح كروم", "انزل تحت"],
+  });
+  await bar({}, "/skill-learn test = open chrome");
+  await bar({}, "/skill-run wrong");
+  assert.match(bar.last().text, /افتح كروم/);
+  await bar({}, "/skill-forget wrong");
+  assert.equal(saved.length, 1);
+  await bar({}, "/skill-forget شغل");
+  assert.equal(saved.length, 2);
+  assert.equal(saved[1].localSkill, undefined);
+  bar.stop();
+});

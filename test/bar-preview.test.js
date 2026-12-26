@@ -1396,3 +1396,53 @@ test("R5: standby displays the custom name and a device identity change ends cap
   assert.deepEqual(sent.at(-1), ["stop", "microphone", 8]);
   ui("reset");
 });
+for (const scenario of ["same", "switch", "timeout", "default"]) {
+  test(
+    "R6: simulated Bluetooth profile interruption · " + scenario,
+    async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+      let groupId = "headset";
+      const track = {
+        readyState: "live",
+        stop() {},
+        getSettings: () => ({
+          deviceId: scenario === "default" ? "default" : "mic",
+          groupId,
+        }),
+      };
+      const { submit, processors, ui, sent } = loadBar({
+        invoke: async () => ({
+          captureId: 9,
+          hands: true,
+          rate: 16000,
+          capture: false,
+        }),
+        getUserMedia: async () => ({
+          getTracks: () => [track],
+          getAudioTracks: () => [track],
+        }),
+      });
+      await submit();
+      const pcm = () =>
+        processors[0].port.onmessage({ data: new ArrayBuffer(640) });
+      track.onmute();
+      track.onmute();
+      pcm();
+      assert.deepEqual(
+        sent.filter((x) => x[1] === "voice-stall"),
+        [["next", "voice-stall", 9]],
+      );
+      t.mock.timers.tick(scenario === "timeout" ? 12001 : 850);
+      if (scenario === "switch") groupId = "other";
+      track.onunmute();
+      pcm();
+      if (scenario === "same") assert.equal(sent.at(-1)[0], "audio");
+      else assert.deepEqual(sent.at(-1), ["stop", "microphone", 9]);
+      assert.equal(
+        sent.filter((x) => x[0] === "audio").length,
+        scenario === "same" ? 1 : 0,
+      );
+      ui("reset");
+    },
+  );
+}

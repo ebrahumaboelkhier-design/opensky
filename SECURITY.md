@@ -421,3 +421,13 @@ as text with a screen image under normal sharing checks. System audio is
 rejected. Read-only disables tools for eligible audio and text-only Omni
 requests. Stop cancels recovery and discards buffered input. A health
 probe does not send the failed recording again.
+
+### F04 R6 — device and skill scope
+
+The optional local skill is shared by workspaces on the same app profile.
+Its label and fixed commands are stored in preferences, outside encrypted
+chat storage. Do not put secrets in the name. Forget removes this preference,
+not old plan checkpoints. The app validates the allowed commands again at
+run time. Only explicit bar input can save, run or forget a skill. Never
+accept provider output as a skill definition. A microphone mute invalidates
+pending speech and does not grant permission to capture another input.

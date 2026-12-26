@@ -4551,6 +4551,39 @@ ipcMain.on("command", (event, input, editor) => {
   if (/^\/wake-(name|save|reset)(?:\s|$)/u.test(input.trim()))
     return manageWake(input.trim());
   if (hands?.host.testing || hands?.recovering || startingHands) return;
+  if (/^\/skill-/i.test(input.trim())) {
+    if (
+      editor !== undefined ||
+      busy ||
+      voice ||
+      lesson ||
+      reviewing() ||
+      setup?.active ||
+      waylandOnly ||
+      windowOnly.active ||
+      numbers.active
+    )
+      return;
+    if (!tasks)
+      return end("note", "Start with --parallel-tasks to use local skills.");
+    try {
+      const result = require("./local-skill").skill(input, config.localSkill);
+      if (!result) return end("note", "Check /skill-show.");
+      if (result.save) write({ ...config, localSkill: result.save });
+      if (result.remove) {
+        const next = { ...config };
+        delete next.localSkill;
+        write(next);
+      }
+      if (!result.source) return end("reply", result.note);
+      const existing = (memory ? memory.planStore() : volatileStore).read();
+      if (existing && !["completed", "cancelled"].includes(existing.state))
+        return end("note", "Finish or cancel the current plan first.");
+      input = "/plan " + result.source;
+    } catch {
+      return end("note", "Local skill unavailable.");
+    }
+  }
   if (input.trim() === "/chats" && editor === undefined) return openChats();
   if (tasks && /^\/review-task(?:\s|$)/iu.test(input.trim())) {
     if (
@@ -4722,6 +4755,7 @@ ipcMain.on("next", (event, act, updateRequest) => {
     fromBar(event) &&
     ["voice-edit", "voice-resume", "voice-stall"].includes(act)
   ) {
+    if (act === "voice-stall" && updateRequest !== voiceLab?.generation) return;
     hands.clear();
     if (act === "voice-stall") {
       if (!reviewing()) hands.sleep();
