@@ -1,0 +1,34 @@
+name: Fast interaction
+on:
+  push:
+    branches: [feature/fast-interaction]
+permissions:
+  contents: read
+concurrency:
+  group: fast-interaction-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    if: github.repository == 'ebrahumaboelkhier-design/opensky'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: npm
+      - run: node scripts/check-lockfile.js
+      - run: npm ci --ignore-scripts --no-audit
+      - run: npm run check
+      - name: Workspace chats with temporary data
+        run: xvfb-run -a node scripts/start.js scripts/smoke-chats.js
+      - name: Default desktop without fork switches
+        run: xvfb-run -a npm run smoke
+      - name: Synthetic screen, task and memory checks
+        run: |
+          xvfb-run -a node scripts/start.js scripts/bench-f02.js
+          node scripts/bench-f04.js
+          node scripts/bench-vault.js

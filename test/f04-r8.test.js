@@ -224,3 +224,58 @@ test("R8 draft write failure rolls the completed step back to an uncertain deliv
   assert.equal(store.read().state, "running");
   assert.equal(m.browse().demonstration, undefined);
 });
+
+test("R9 revoking either permission survives restart and excludes pinned facts from voice and text", async (t) => {
+  const f = fixture(t);
+  f.m.note("Source");
+  const card = add(f.m, { pin: true });
+  f.m.browse("chat", "Receiver");
+  enable(f.m);
+  assert.match(await context(f.m, "unrelated"), /Atlas release/);
+  enable(f.m, false);
+  const next = f.reopen();
+  assert.doesNotMatch(
+    await context(next, "unrelated", target, "wave"),
+    /Atlas release/,
+  );
+  enable(next);
+  assert.match(await context(next, "unrelated"), /Atlas release/);
+  next.browse("card", { ...card, ...scope(next), share: false });
+  const final = f.reopen();
+  assert.doesNotMatch(await context(final, "atlas"), /Atlas release/);
+  assert.doesNotMatch(
+    await context(final, "atlas", target, "wave"),
+    /Atlas release/,
+  );
+});
+
+test("R9 locked storage after restart sends only the current request and leaves stored data intact", async (t) => {
+  let locked = false;
+  const f = fixture(t, {
+    safeStorage: {
+      isEncryptionAvailable: () => !locked,
+      encryptString: (s) => Buffer.from(s).reverse(),
+      decryptString: (b) => Buffer.from(b).reverse().toString(),
+    },
+  });
+  f.m.note("Source");
+  add(f.m, { pin: true });
+  f.m.browse("chat", "Receiver");
+  enable(f.m);
+  locked = true;
+  const unavailable = f.reopen();
+  let sent;
+  await unavailable.ask(
+    {
+      ask: (...args) => {
+        sent = args;
+      },
+    },
+    "plain request",
+    target,
+  );
+  assert.equal(sent[0], "plain request");
+  assert.ok(!sent[3]);
+  locked = false;
+  assert.match(await context(f.reopen(), "unrelated"), /Atlas release/);
+});

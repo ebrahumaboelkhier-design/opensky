@@ -61,11 +61,32 @@ async function owns(place, token, limit = LIMIT) {
   return token === (await prompt(() => mark.text(), limit));
 }
 
+// Saving the second selection or writing the first can take time. Electron
+// has no conditional write, so compare every format just before each write.
+async function unchanged(place, saved, limit) {
+  const current = await save(place, limit);
+  if (current.length !== saved.length) return false;
+  for (const [i, item] of current.entries()) {
+    if (Object.keys(item).length !== Object.keys(saved[i]).length) return false;
+    for (const [type, blob] of Object.entries(item)) {
+      const old = saved[i][type];
+      if (!old || old.size !== blob.size) return false;
+      const [a, b] = await prompt(
+        () => Promise.all([old.arrayBuffer(), blob.arrayBuffer()]),
+        limit,
+      );
+      if (!Buffer.from(a).equals(Buffer.from(b))) return false;
+    }
+  }
+  return true;
+}
+
 async function paste(
   text,
   { places, ClipboardItem, beforeSend, send, signal, limit },
 ) {
   let saved;
+  limit ??= LIMIT;
   signal?.throwIfAborted();
   try {
     saved = [];
@@ -81,9 +102,14 @@ async function paste(
   }
   const token = randomUUID();
   let restored = true;
+  let attempted = 0;
   try {
-    for (const place of places) {
+    for (const [i, place] of places.entries()) {
       signal?.throwIfAborted();
+      const valid = await unchanged(place, saved[i], limit).catch(() => false);
+      signal?.throwIfAborted();
+      if (!valid) throw Error("Clipboard changed. Nothing was pasted.");
+      attempted++;
       await place.write([
         new ClipboardItem({
           "text/plain": text,
@@ -105,7 +131,7 @@ async function paste(
       throw Error("Clipboard changed. Nothing was pasted.");
     await send();
   } finally {
-    for (const [i, place] of places.entries())
+    for (const [i, place] of places.slice(0, attempted).entries())
       try {
         if (!(await owns(place, token, limit))) continue;
         if (saved[i].length)

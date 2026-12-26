@@ -309,3 +309,72 @@ test("a failed asynchronous clipboard clear is reported to the caller", async ()
   };
   await assert.rejects(run([empty]), /put your clipboard back/);
 });
+
+test("a copy during the other selection's save or write survives", async () => {
+  for (const changed of [0, 1]) {
+    const places = [place({ "text/plain": "a" }), place({ "text/plain": "b" })];
+    const other = places[1 - changed];
+    const method = changed === 0 ? "read" : "write";
+    const original = other[method];
+    other[method] = async (...args) => {
+      const result = await original(...args);
+      other[method] = original;
+      places[changed].copy({ "text/plain": "c" });
+      return result;
+    };
+    await assert.rejects(run(places, assert.fail), /Clipboard changed/);
+    assert.deepEqual(await places[changed].contents(), { "text/plain": "c" });
+    assert.deepEqual(places[changed].log, []);
+    assert.deepEqual(await other.contents(), {
+      "text/plain": changed ? "a" : "b",
+    });
+  }
+});
+
+test("a changed image with identical text and byte length cancels paste", async () => {
+  const clip = place({
+    "text/plain": "same",
+    "image/png": new Blob([new Uint8Array([255])]),
+  });
+  const selection = place();
+  const read = selection.read;
+  selection.read = async () => {
+    clip.copy({
+      "text/plain": "same",
+      "image/png": new Blob([new Uint8Array([254])]),
+    });
+    return read();
+  };
+  await assert.rejects(
+    run([clip, selection], assert.fail),
+    /Clipboard changed/,
+  );
+  assert.deepEqual(clip.log, []);
+});
+
+test("slow or cancelled revalidation leaves the clipboard untouched", async () => {
+  for (const cancel of [false, true]) {
+    const clip = place({ "text/plain": "keep" }),
+      controller = new AbortController();
+    const read = clip.read;
+    let count = 0;
+    clip.read = async () => {
+      if (++count === 2) {
+        if (!cancel) return new Promise(() => {});
+        controller.abort();
+      }
+      return read();
+    };
+    await assert.rejects(
+      paste("planned", {
+        places: [clip],
+        ClipboardItem,
+        limit: 50,
+        send: assert.fail,
+        signal: controller.signal,
+      }),
+      cancel ? { name: "AbortError" } : /Clipboard changed/,
+    );
+    assert.deepEqual(clip.log, []);
+  }
+});
