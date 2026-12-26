@@ -162,6 +162,7 @@ function loadCommand(t, Client, driver = {}, cursor, options = {}) {
     fs.readFileSync(main, "utf8") +
       `
       bar=fakeBar;
+      memory=fakeBar.options.memory;
       visibility={park(){},restore(){}};
       if (!fakeBar.options.media) guard.read=async()=>"same";
       if (fakeBar.options.foreground || fakeBar.options.frontWindow) {
@@ -1489,3 +1490,57 @@ test(
     assert.equal(stored(localMachine, version + "\\None", "Value"), undefined);
   },
 );
+
+test("typed model turns persist locally and /memory never asks a provider", async (t) => {
+  const { desktopMemory } = require("../app/desktop-memory");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "opensky-turns-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const options = {
+    directory,
+    enabled: true,
+    safeStorage: {
+      isEncryptionAvailable: () => true,
+      encryptString: (s) => Buffer.from(s).reverse(),
+      decryptString: (b) => b.reverse().toString(),
+    },
+  };
+  const memory = desktopMemory(options);
+  t.after(() => memory.close());
+  const calls = [];
+  class Client {
+    constructor(_, callbacks) {
+      Object.assign(this, callbacks);
+    }
+    interrupt() {
+      this.cancel();
+    }
+    close() {}
+    async ask(text) {
+      this.interrupt();
+      calls.push(text);
+      if (calls.length === 1) this.done("First reply");
+      else this.error("Network disconnected");
+    }
+  }
+  const command = loadCommand(t, Client, {}, () => ({ x: 0, y: 0 }), {
+    memory,
+  });
+  await command({}, "Describe this picture");
+  await command({}, "/memory");
+  assert.equal(
+    command.last().text,
+    "replied\n\nDescribe this picture\n\nFirst reply",
+  );
+  await command({}, "Describe another picture");
+  await command({}, "/memory");
+  assert.equal(command.last().text, "interrupted\n\nDescribe another picture");
+  await command({}, "check my computer");
+  assert.deepEqual(calls, [
+    "Describe this picture",
+    "Describe another picture",
+  ]);
+  memory.close();
+  const reopened = desktopMemory(options);
+  t.after(() => reopened.close());
+  assert.equal(reopened.recall(), "interrupted\n\nDescribe another picture");
+});

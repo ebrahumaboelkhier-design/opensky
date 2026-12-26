@@ -274,10 +274,16 @@ See the [MIT license](LICENSE) for warranty terms.
 
 ### Workspace memory (P01, office fork)
 
-The main-process store is off by default. This phase adds no automatic recording,
-renderer access, model context injection or action replay. Once a future caller
-explicitly enables it, Electron safeStorage protects text fields. The database
-itself and event metadata are not encrypted. A checkpoint is a local note,
-never an approval or proof of completion. Do not store credentials, screenshots,
-raw tool payloads or audio. Deletion removes rows, without promising to erase
-filesystem snapshots or backups.
+The journal is off unless launched with `--workspace-memory`. When enabled,
+typed requests dispatched to a model (including retry prompts) and final
+text replies may contain private information. Do not enter secrets. Voice,
+local shortcuts, workflow learning, raw tool events, screenshots and audio
+are excluded. The journal does not populate provider prompts. The local
+`/memory` reply can be seen by anyone with access to this desktop.
+
+Electron safeStorage protects text fields. IDs, sequence numbers, event
+kinds and timestamps are plain metadata. If protected storage is unavailable
+the journal stops for the session. The app can still answer requests.
+History persists until removed. To clear all P01 workspaces, quit fully
+and remove the memory subfolder in Opensky's user data folder. Backups
+may retain copies. A saved reply grants no approval for desktop input.

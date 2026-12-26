@@ -34,7 +34,9 @@ function openMemory({ directory, safeStorage, enabled = false }) {
     }
   }
   try {
-    db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=1500; PRAGMA synchronous=FULL;");
+    db.exec(
+      "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=50; PRAGMA synchronous=FULL;",
+    );
     atomic(() => {
       const [{ user_version: version }] = all("PRAGMA user_version");
       if (version === 1) return;
@@ -82,7 +84,8 @@ function openMemory({ directory, safeStorage, enabled = false }) {
     const [row] = all(
       `SELECT (SELECT max(revision) FROM events WHERE chat=chats.id) AS revision
        FROM chats WHERE workspace=? AND id=?`,
-      workspace, chat,
+      workspace,
+      chat,
     );
     if (!row) throw Error("Unknown chat");
     return row.revision ?? 0;
@@ -91,6 +94,34 @@ function openMemory({ directory, safeStorage, enabled = false }) {
     return { revision, kind, text: read(body), created };
   }
   return {
+    // Stable IDs keep the desktop journal separate from user-created chats.
+    desktop() {
+      const workspace = "desktop";
+      const chat = "typed";
+      return atomic(() => {
+        if (!all("SELECT id FROM workspaces WHERE id=?", workspace).length)
+          run(
+            "INSERT INTO workspaces VALUES (?,?)",
+            workspace,
+            seal("Desktop"),
+          );
+        if (!all("SELECT id FROM chats WHERE id=?", chat).length)
+          run(
+            "INSERT INTO chats VALUES (?,?,?)",
+            chat,
+            workspace,
+            seal("Typed"),
+          );
+        return { workspace, chat, revision: head(workspace, chat) };
+      });
+    },
+    recent(workspace, chat) {
+      head(workspace, chat);
+      return all(
+        "SELECT * FROM events WHERE chat=? ORDER BY revision DESC LIMIT 4",
+        chat,
+      ).map(decode);
+    },
     createWorkspace(title) {
       const id = randomUUID();
       run("INSERT INTO workspaces VALUES (?,?)", id, seal(title));
@@ -102,9 +133,13 @@ function openMemory({ directory, safeStorage, enabled = false }) {
       run("INSERT INTO chats VALUES (?,?,?)", id, workspace, seal(title));
       return id;
     },
-    chats: (workspace) => titles(all(
-      "SELECT id,title FROM chats WHERE workspace=? ORDER BY rowid", workspace,
-    )),
+    chats: (workspace) =>
+      titles(
+        all(
+          "SELECT id,title FROM chats WHERE workspace=? ORDER BY rowid",
+          workspace,
+        ),
+      ),
     // A stale callback cannot append over another turn. Commit a message
     // and its checkpoint together, or neither. No commands are replayed.
     append(workspace, chat, expected, entries) {
@@ -114,18 +149,26 @@ function openMemory({ directory, safeStorage, enabled = false }) {
         let revision = head(workspace, chat);
         if (revision !== expected) throw Error("Stale revision");
         for (const { kind, text } of entries) {
-          run("INSERT INTO events VALUES (?,?,?,?,?)",
-            chat, ++revision, kind, seal(text), Date.now());
+          run(
+            "INSERT INTO events VALUES (?,?,?,?,?)",
+            chat,
+            ++revision,
+            kind,
+            seal(text),
+            Date.now(),
+          );
         }
         return revision;
       });
     },
     history(workspace, chat, after = 0) {
-      if (!Number.isSafeInteger(after) || after < 0) throw Error("Invalid cursor");
+      if (!Number.isSafeInteger(after) || after < 0)
+        throw Error("Invalid cursor");
       head(workspace, chat);
       return all(
         "SELECT * FROM events WHERE chat=? AND revision>? ORDER BY revision LIMIT 100",
-        chat, after,
+        chat,
+        after,
       ).map(decode);
     },
     latest(workspace, chat) {
@@ -137,7 +180,8 @@ function openMemory({ directory, safeStorage, enabled = false }) {
       return row ? decode(row) : null;
     },
     deleteChat: (workspace, chat) =>
-      run("DELETE FROM chats WHERE workspace=? AND id=?", workspace, chat).changes,
+      run("DELETE FROM chats WHERE workspace=? AND id=?", workspace, chat)
+        .changes,
     deleteWorkspace: (workspace) =>
       run("DELETE FROM workspaces WHERE id=?", workspace).changes,
     close: () => db.close(),

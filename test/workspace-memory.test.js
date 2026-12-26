@@ -40,7 +40,10 @@ test("titles, messages and latest checkpoint survive restart", (t) => {
   const c = a.createChat(w, "تجربة");
   assert.equal(a.latest(w, c), null);
   assert.equal(a.append(w, c, 0, [message, point]), 2);
-  a.append(w, c, 2, [{ ...point, text: "step 4" }, { kind: "assistant", text: "ok" }]);
+  a.append(w, c, 2, [
+    { ...point, text: "step 4" },
+    { kind: "assistant", text: "ok" },
+  ]);
   a.close();
   for (const text of ["OpenSky", "تجربة", message.text, point.text])
     assert.equal(fs.readFileSync(file).includes(text), false);
@@ -55,11 +58,15 @@ test("titles, messages and latest checkpoint survive restart", (t) => {
 
 test("rollback and competing writers preserve confirmed progress", (t) => {
   const { open } = fixture(t);
-  const a = open(), b = open();
-  const w = a.createWorkspace("first"), c = a.createChat(w, "chat");
+  const a = open(),
+    b = open();
+  const w = a.createWorkspace("first"),
+    c = a.createChat(w, "chat");
   a.append(w, c, 0, [point]);
   assert.throws(() => b.append(w, c, 0, [message]), /Stale/);
-  assert.throws(() => a.append(w, c, 1, [message, { kind: "action", text: "test" }]));
+  assert.throws(() =>
+    a.append(w, c, 1, [message, { kind: "action", text: "test" }]),
+  );
   assert.equal(b.history(w, c).length, 1);
   assert.equal(b.append(w, c, 1, [message]), 2);
   a.close();
@@ -69,7 +76,8 @@ test("rollback and competing writers preserve confirmed progress", (t) => {
 test("workspace isolation and cascade deletion", (t) => {
   const { open, file } = fixture(t);
   const a = open();
-  const w = a.createWorkspace("A"), other = a.createWorkspace("B");
+  const w = a.createWorkspace("A"),
+    other = a.createWorkspace("B");
   const c = a.createChat(w, "chat");
   a.append(w, c, 0, [point]);
   assert.throws(() => a.latest(other, c), /Unknown/);
@@ -98,4 +106,90 @@ test("a storage failure midway through a batch rolls back both writes", (t) => {
   assert.deepEqual(a.history(w, c), []);
   assert.equal(a.append(w, c, 0, [point]), 1);
   a.close();
+});
+
+const { desktopMemory } = require("../app/desktop-memory");
+
+test("abrupt process exit leaves a recoverable request without action replay", (t) => {
+  const { options } = fixture(t);
+  const { spawnSync } = require("node:child_process");
+  const child = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      `
+    const { desktopMemory } = require("./app/desktop-memory");
+    const journal = desktopMemory({
+      enabled: true, directory: process.argv[1],
+      safeStorage: {
+        isEncryptionAvailable: () => true,
+        encryptString: s => Buffer.from(s).reverse(),
+        decryptString: b => b.reverse().toString(),
+      }
+    });
+    journal.ask({ask() {process.exit(42)}}, "unfinished task");
+  `,
+      options.directory,
+    ],
+    { cwd: join(__dirname, "..") },
+  );
+  assert.equal(child.status, 42);
+  const journal = desktopMemory(options);
+  assert.equal(journal.recall(), "interrupted\n\nunfinished task");
+  journal.close();
+  journal.close();
+});
+
+test("late results from a closed client cannot overwrite the new client", (t) => {
+  const { options } = fixture(t);
+  const journal = desktopMemory(options);
+  const old = { ask() {} },
+    current = { ask() {} };
+  journal.ask(old, "previous");
+  journal.ask(current, "new");
+  journal.reply(old, "late response");
+  journal.reply(current, "check this", true);
+  journal.cancel();
+  assert.equal(journal.recall(), "unverified\n\nnew\n\ncheck this");
+  journal.close();
+});
+
+test("opt out and unavailable storage never prevent the original request", (t) => {
+  const { options, file } = fixture(t);
+  assert.equal(desktopMemory({}), undefined);
+  options.safeStorage.isEncryptionAvailable = () => false;
+  const journal = desktopMemory(options);
+  let calls = 0;
+  journal.ask(
+    {
+      ask() {
+        calls++;
+      },
+    },
+    "test",
+  );
+  assert.equal(calls, 1);
+  assert.equal(journal.recall(), "Workspace memory unavailable.");
+  assert.equal(fs.existsSync(file), false);
+  journal.close();
+});
+
+test("a late rejection on the same connection leaves the replacement intact", async (t) => {
+  const { options } = fixture(t);
+  const journal = desktopMemory(options);
+  t.after(() => journal.close());
+  const pending = Promise.withResolvers();
+  const client = { ask: () => pending.promise };
+  const first = journal.ask(client, "old");
+  client.ask = async () => {};
+  await journal.ask(client, "replacement");
+  pending.reject(Error("stale"));
+  await assert.rejects(first, /stale/);
+  journal.reply(client, "new reply", false);
+  assert.equal(journal.recall(), "replied\n\nreplacement\n\nnew reply");
+  client.ask = async () => {
+    throw Error("offline");
+  };
+  await assert.rejects(journal.ask(client, "next request"), /offline/);
+  assert.equal(journal.recall(), "interrupted\n\nnext request");
 });

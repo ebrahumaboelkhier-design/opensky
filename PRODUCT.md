@@ -245,6 +245,14 @@ Opensky doesn’t have an AI of its own. You choose one, and you can change it w
 
 **What the private AI does with a request.** It first decides from your words alone whether you want an answer or want something done. Then it either explains what it sees, or acts step by step. It’s a small model. It finds single buttons well and often loses its way in longer tasks. [The results](docs/desktop-benchmarks.md#the-private-ai-on-this-computer) show how often.
 
+**Local journal (P01, office fork).** Quit completely and launch with
+`--workspace-memory` (from source, `npm start -- . --workspace-memory`) to opt in for this process. Type `/memory` in the idle
+bar to end the current connection and read the last typed model request,
+state and available reply. This does not contact a provider or replay input.
+A reply is not proof of completion. A pending request becomes interrupted
+on restart. One desktop journal is shared across providers on this OS profile.
+Without the flag the journal stays closed. See SECURITY.md for retention.
+
 **Follow-up questions.** With an API key, ChatGPT or your own server, Opensky remembers the conversation while the connection is open. With a key or your own server, that’s the last four questions and answers. A request you interrupt counts too, so “No, make it green” still makes sense. If you ask in English about something it just said, it can answer from memory without another picture of your screen.
 
 **From before 0.9.** If someone connected Ollama, MonstarX Studio or MiniCPM Live in 0.8, it keeps working. New connections to Ollama and Studio go through **Connect your own server**. MiniCPM Live can’t be chosen any more.
@@ -1136,7 +1144,7 @@ Opensky keeps these in its own folder.
 | --- | --- |
 | `preferences.json` | Your settings and instructions as plain text, and your keys, encrypted. Changes are written to a private temporary file in the same folder, and flushed to the disk, before replacing the saved copy. A failed write or a power cut leaves the previous or the new settings intact. |
 | `workflows.json` | Your workflows, as plain text |
-| `memory/workspaces.sqlite` (P01, opt-in backend only) | Protected workspace and chat names, messages, notes and checkpoints. IDs, event kinds, sequence numbers and timestamps are plain metadata. |
+| `memory/workspaces.sqlite` (P01, opt-in) | Protected workspace and chat names, messages, notes and checkpoints. IDs, event kinds, sequence numbers and timestamps are plain metadata. |
 | `models/` | The private AI, if you downloaded it |
 | `connector/` | Codex and its desktop tool host for ChatGPT. If an older copy lacks the host, choose ChatGPT in setup to add it from the verified package. |
 | `gnome-session` | A token for the screen and remote control you let GNOME remember |

@@ -333,6 +333,7 @@ const trace = (text, values) => {
 // Remember what the words meant when submitted. With numbers on screen,
 // even a bare "click" is a numbered selection. Once the badges disappear
 // a retry must never turn it into a plain click or a request to the AI.
+let memory;
 let request,
   acted = false;
 function rememberRequest(text) {
@@ -1906,6 +1907,7 @@ async function followedStep(action, { hand, atApp }) {
   return false;
 }
 function cancel({ keepWarm = true } = {}) {
+  memory?.cancel();
   clearThinkingBar();
   browser.cancel();
   // Words can interrupt before we know the whole command.
@@ -3256,7 +3258,7 @@ function connect() {
         beforeNextStep = showStop();
     }, 600);
   }
-  return (live = new Client(key, {
+  const client = new Client(key, {
     prepare,
     tr: trace,
     provider: mode,
@@ -3358,18 +3360,30 @@ function connect() {
       return act(steps);
     },
     done: (message) => {
+      if (client !== live) return;
       if (message.startsWith("Paused · ")) return stop(message);
       // It ended without a word although a step is still missing.
       if (guard.unfinished && /^done[.!]?$/i.test(message))
         return stop("Paused · The target changed. Ask again.");
       // After doing something, a few words are enough. An answer stays open.
-      const end = () =>
-        finish(
+      const end = () => {
+        if (client !== live) return;
+        memory?.reply(
+          client,
+          message,
+          guard.uncertain ||
+            guard.unverified ||
+            guard.unverifiedClick ||
+            guard.unverifiedLaunch ||
+            guard.unfinished,
+        );
+        return finish(
           tr(message),
           acted && message.length <= 48 && !/[\n?]|^Paused\b/.test(message)
             ? "done"
             : "reply",
         );
+      };
       // A workflow stopped at the step it couldn't confirm. That stays so.
       if (!guard.uncertain || lesson || ranHere(request)) return end();
       const token = epoch;
@@ -3451,7 +3465,8 @@ function connect() {
       return frame;
     },
     arm,
-  }));
+  });
+  return (live = client);
 }
 ipcMain.handle("settings", (event) => {
   if (ours(event)) return settings();
@@ -3935,6 +3950,12 @@ async function computerCommand(task) {
 ipcMain.on("command", (event, input, editor) => {
   if (!fromBar(event) || typeof input !== "string") return;
   if (!input.trim()) return;
+  if (input.trim() === "/memory" && editor === undefined) {
+    if (reviewing() || busy || lesson || waylandOnly) return;
+    stop();
+    request = null;
+    return end("reply", memory?.recall() ?? "Workspace memory is off.");
+  }
   if (waylandOnly) return waylandCommand(event, input);
   const handled = manageLearning(input, editor);
   if (handled) return handled;
@@ -4131,7 +4152,10 @@ async function run(input, command) {
         return;
       }
       const client = connect();
-      const request = client.ask(input);
+      const request =
+        memory && !lesson && !voice
+          ? memory.ask(client, input)
+          : client.ask(input);
       // Realtime starts its own epoch synchronously inside ask().
       const requestEpoch = epoch;
       await request.catch((e) => {
@@ -4169,6 +4193,8 @@ function windowFor(file, options) {
   return win;
 }
 function cleanup() {
+  memory?.close();
+  memory = undefined;
   clearThinkingBar();
   visibility?.cancelFocus?.();
   browser.close();
@@ -4205,6 +4231,13 @@ else
     locale = language(systemLanguages[0] || app.getLocale());
     expectLanguages(systemLanguages);
     configPath = path.join(app.getPath("userData"), "preferences.json");
+    if (!waylandOnly && process.argv.includes("--workspace-memory")) {
+      memory = require("./desktop-memory").desktopMemory({
+        directory: app.getPath("userData"),
+        safeStorage,
+        enabled: true,
+      });
+    }
     if (driver.gnome) {
       const file = path.join(app.getPath("userData"), "gnome-session");
       driver.portal.token = {
