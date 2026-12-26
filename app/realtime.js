@@ -98,7 +98,7 @@ class Live {
               format: { type: "audio/pcm", rate: 24000 },
               turn_detection: {
                 type: "server_vad",
-                silence_duration_ms: 270,
+                silence_duration_ms: this.fastVoice ? 220 : 270,
                 prefix_padding_ms: 300,
                 create_response: false,
                 interrupt_response: false,

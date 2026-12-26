@@ -240,7 +240,10 @@ const localOnlyMessage = "Try scroll, screenshot, open or label.";
 function setupHandler(name, fn) {
   if (!waylandOnly) ipcMain.handle(name, fn);
 }
-const shortcuts = new LocalCommands();
+const fastVoice = process.argv.includes("--fast-voice");
+const shortcuts = fastVoice
+  ? new (require("./fast-voice").FastCommands)()
+  : new LocalCommands();
 // Keep overlay bounds and input transparency under XWayland. Hyprland handles
 // actual input and capture, including native Wayland clients.
 // GNOME does the same through its desktop portal.
@@ -3275,6 +3278,7 @@ function connect() {
     }, 600);
   }
   const client = new Client(key, {
+    fastVoice,
     prepare,
     tr: trace,
     provider: mode,
@@ -3482,6 +3486,11 @@ function connect() {
     },
     arm,
   });
+  if (fastVoice && client.speech) {
+    client.speech.fast = true;
+    client.speech.quickScroll = (text) =>
+      shortcuts.peek(text, config.language)?.action === "scroll";
+  }
   if (memory) targets.set(client, contextTarget());
   return (live = client);
 }

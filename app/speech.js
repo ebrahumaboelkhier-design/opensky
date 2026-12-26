@@ -240,14 +240,28 @@ class Speech {
   // The shortest pause is over. A whole command ends the request. Anything
   // else gives the speaker time to go on.
   decide() {
-    if (this.quiet < this.pauseBlocks || this.loud) return;
+    const minimum = this.fast ? 8 : this.pauseBlocks;
+    if (this.quiet < minimum || this.loud) return;
     const { pending } = this;
+    if (!pending && this.quiet < this.pauseBlocks) return;
     if (!pending)
       return this.parts.length > guessBlocks ? undefined : this.hear(true);
     if (!pending.settled || pending.stale) return;
     const { text, error, last } = pending;
+    if (this.quiet < this.pauseBlocks) {
+      if (text && this.fast && this.quickScroll?.(text) && this.complete(text))
+        this.end();
+      return;
+    }
     if (text) {
-      if (this.complete(text)) this.end();
+      if (
+        this.complete(text) ||
+        (this.fast &&
+          this.quiet >= 26 &&
+          this.parts.length - this.quiet <= 150 &&
+          require("./fast-voice").question(text))
+      )
+        this.end();
     } else if (last || error?.cause?.name === "TimeoutError") this.end();
     else this.hear(true);
   }
@@ -333,7 +347,14 @@ class Speech {
       if (this.room.limit > 2 * this.limit) this.settle();
       this.loud = loud ? this.loud + 1 : 0;
       if (loud) this.sound++;
-      const limit = this.recognize ? thinkingBlocks : this.pauseBlocks;
+      // Keep long dictation and corrections on the original pause.
+      const directShort =
+        this.fast && !this.recognize && this.parts.length - this.quiet <= 150;
+      const limit = this.recognize
+        ? thinkingBlocks
+        : directShort
+          ? Math.min(38, this.pauseBlocks)
+          : this.pauseBlocks;
       // Ignore brief noises in the middle of a pause. Near the end there
       // isn't time to distinguish a noise from the start of the next word,
       // so give the speaker the full pause again.
@@ -348,19 +369,24 @@ class Speech {
       if (talking && !this.partialRequest) {
         this.partialBlocks++;
         // Find out sooner whether to stop the work under way.
-        const enough = this.undecided && this.quick ? 8 : previewBlocks;
+        const enough =
+          this.undecided && this.quick
+            ? 8
+            : this.fast && this.parts.length <= 30
+              ? 12
+              : previewBlocks;
         if (this.partialBlocks >= enough) {
           this.partialBlocks = 0;
           this.startPartial();
         }
       }
       this.quiet = talking ? 0 : this.quiet + 1;
-      // Only Whisper can start early. Keep every action, screenshot and remote
+      // Local preparation can start early. Keep actions, screenshots and remote
       // request behind the end of speech. Limit repeat work on the local
       // server during longer dictation.
       if (
         this.recognize &&
-        this.quiet === this.pauseBlocks - 7 &&
+        this.quiet === (this.fast ? 4 : this.pauseBlocks - 7) &&
         this.parts.length <= 150 &&
         this.attempts < (this.took > slow ? 1 : 2)
       ) {

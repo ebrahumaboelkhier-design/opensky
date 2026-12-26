@@ -307,3 +307,12 @@ other providers in this chat. A heuristic skips some credential-like strings,
 but cannot reliably detect private information. Do not type or pin secrets.
 Turning sharing off prevents future journal injection. It cannot withdraw
 content already sent or change the provider's normal session retention.
+
+### Optional fast voice
+
+With `--fast-voice` the bundled on-device model may classify a provisional
+question locally. It gets only text for that classification. Partial words
+do not trigger desktop input, screen capture or an extra remote request.
+The existing live providers still receive their normal audio and images.
+Shorter pauses can split a sentence before a correction. Stop immediately
+if the recognized request is wrong. Approvals and focus checks still apply.

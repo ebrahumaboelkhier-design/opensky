@@ -118,6 +118,23 @@ flowchart TD
 
 **An example.** You say “Scroll down”. That’s a built-in command, so the page moves and nothing leaves your computer. Then you say “Tell Sam we’re over budget”. That isn’t built in, so your words and a picture of the screen go to your AI. It answers with steps: click the message box, type the words, press Return. Opensky checks the steps, clicks and types. Return would send the message, so it stops and shows you the exact words. You say “Allow”. It checks that you’re still in the same window, presses Return once, and looks at the screen again to see whether it worked.
 
+**Fast voice (office fork, optional).** Start with `npm start -- . --workspace-memory --fast-voice`.
+Omit the memory flag to use fast voice alone. Restart without the fast flag
+for normal timing. With local transcription, try “انزل تحت”, “اطلع فوق”,
+“انزل شوية” or “اطلع شوية” in Arabic or Auto. These exact phrases also work
+as typed shortcuts. An early local read can dispatch recognized scrolling
+after 160 ms of quiet, and a small set of short questions such as “إيه ده؟”
+after 520 ms. Other local requests keep their usual timing. The bundled
+on-device model can warm up and classify a short question while you speak.
+It uses the classification only if the final words match.
+
+For short recorded requests without local text, the fast silence threshold
+is 760 ms. A pause can end a phrase early. Use normal mode for dictation.
+OpenAI Realtime requests a server silence threshold of 220 ms instead of
+270 ms. Gemini Live keeps its own timing. These thresholds exclude model,
+network, capture, approval and execution times. No partial local transcript
+can authorize input. No continuous video stream is added.
+
 **A live conversation is different.** With Gemini Live or OpenAI Realtime, the AI hears you directly. Gemini Live also gets your screen about once a second while it listens. Google is asked to look at those pictures closely, because small buttons and text would be too blurry otherwise. After each step it gets the new picture in full detail. If Google sends back nothing at all, Opensky looks again and asks up to twice more. It never says “Done” because of a missing answer. The checks, the questions and Stop are the same. If Google supplies matching written text, the finished reply can restore missing spaces between transcription fragments. This never changes a command.
 
 ### The 14 actions

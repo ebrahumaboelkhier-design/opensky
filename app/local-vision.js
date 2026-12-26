@@ -181,6 +181,12 @@ class LocalVision {
     this.speech = new Speech(
       () => {
         this.interrupt();
+        if (this.fastVoice && this.here) {
+          // Start loading local weights alongside Whisper, without reading the screen.
+          Promise.resolve()
+            .then(() => !this.closed && this.server())
+            .catch(() => {});
+        }
         this.status("Listening…");
       },
       (audio, pending) => this.ask(null, audio, pending),
@@ -191,9 +197,30 @@ class LocalVision {
     this.speech.useLocalTranscription(
       (audio, signal) =>
         transcribe(audio, this.request, signal, this.language, this.tr),
-      this.partial && ((text) => this.partial(text)),
+      (this.partial || (this.fastVoice && this.here)) &&
+        ((text) => {
+          this.partial?.(text);
+          if (this.fastVoice && this.here && !this.closed)
+            this.planQuestion(text);
+        }),
       (text) => complete(text, this.shortcuts, this.language),
     );
+  }
+  discardPlan() {
+    this.plan?.controller.abort();
+    this.plan = undefined;
+  }
+  planQuestion(text) {
+    if (this.plan?.text === text) return;
+    this.discardPlan();
+    if (!require("./fast-voice").question(text)) return;
+    // The built-in offline model may classify words only. No screen or tools.
+    const controller = new AbortController();
+    this.plan = {
+      text,
+      controller,
+      result: this.sort(text, controller.signal).catch(() => undefined),
+    };
   }
   voiceReady() {
     return ready("whisper", this.request);
@@ -291,6 +318,7 @@ class LocalVision {
   }
   async ask(text, audio, pending, context = "") {
     if (this.closed) return;
+    if (!audio) this.discardPlan();
     this.round?.abort();
     const round = (this.round = pending?.controller ?? new AbortController());
     const { signal } = round;
@@ -300,6 +328,7 @@ class LocalVision {
         this.status("Transcribing locally…");
         text = await this.speech.transcript(audio, signal, pending);
         if (signal.aborted) return;
+        if (this.plan?.text !== text) this.discardPlan();
         if (!text) return noTranscript(this, pending);
         this.partial?.(text);
         const workflow = this.workflow?.(text);
@@ -357,7 +386,21 @@ class LocalVision {
       if (this.here && !target && !dialogue) {
         this.arm();
         this.status("Looking…");
-        const kind = await this.sort(text, signal);
+        const plan = this.plan;
+        let kind;
+        if (audio && plan && plan.text === text) {
+          const abort = () => plan.controller.abort();
+          signal.addEventListener("abort", abort, { once: true });
+          try {
+            kind = await plan.result;
+          } finally {
+            signal.removeEventListener("abort", abort);
+            if (this.plan === plan) this.plan = undefined;
+          }
+        }
+        if (signal.aborted) return;
+        if (kind !== "answer" && kind !== "do")
+          kind = await this.sort(text, signal);
         if (signal.aborted) return;
         if (kind === "answer") return await this.look(text, signal, context);
       }
@@ -576,11 +619,13 @@ class LocalVision {
     this.done(answer || "Done");
   }
   interrupt() {
+    this.discardPlan();
     this.round?.abort();
     this.speech.reset();
     this.cancel();
   }
   close() {
+    this.discardPlan();
     this.closed = true;
     this.round?.abort();
     this.speech.reset();
