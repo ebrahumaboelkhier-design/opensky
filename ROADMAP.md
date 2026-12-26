@@ -1,5 +1,75 @@
 # Opensky roadmap
 
+## Office fork · fast interaction
+
+Branch `feature/fast-interaction` at `aa5de04` (F04 R8), compared with
+`main` at `987c88b`. The sections below this branch plan track upstream.
+Use [PRODUCT.md](PRODUCT.md) for switches and behavior and
+[SECURITY.md](SECURITY.md) for data handling. These features are opt-in.
+
+### Implemented and tested in code
+
+| Stage | What works in the branch | Limits to keep visible |
+| --- | --- | --- |
+| P01–P03 | Local checkpoints, workspaces, chats, history and destination-specific context | Enable workspace memory explicitly. Test migration and real OS storage before distribution. |
+| Fast voice and F02 | Overlap speech preparation, compare active frames and preview local Omni | Preview needs a compatible local endpoint. Measure screen cost and end-to-end latency separately. |
+| F03 | Recognize stable Arabic and English prefixes, stop or correct the remainder | Local Whisper, up to three early actions, Chrome, Calculator or scrolling. Completed input cannot be undone. |
+| F04 through R3 | Concurrent reads, serialized input, checkpoints, read-only task review and capture generations | Four workers, 32 outstanding jobs. No automatic replay of uncertain actions. |
+| R4–R6 | Hands-free sessions, custom wake name, interruption, headset and transport recovery, one profile skill | Device accuracy, power, echo and reconnection need live checks. |
+| R7 | Workspace skills, confirmed-step resume, linked search and optional local embeddings | One to eight supported steps. Dense retrieval still scans the workspace. |
+| R8 | Knowledge map, consent-based recall, incremental word index, verified demos and recovery drafts | Up to three eligible excerpts per request. Check pinned cards and destination changes. Demos execute real guarded steps. |
+
+Linux Node 24 baseline at `aa5de04`: 1,873 passed, 0 failed, 8 platform
+skips (6 Windows, 2 macOS). Prettier passed. Run `node --test` again after
+each fix. These results cover neither installed packages nor live devices.
+
+Three alternating runs of [bench-vault.js](scripts/bench-vault.js) on R7
+and R8 with identical synthetic data (10,000 Arabic events, mock keystore)
+gave median first searches of 490.16 and 467.94 ms. The median of the
+three warm-search medians fell from 110.33 to 0.12 ms. Keep cold start,
+memory and real keystore costs separate from repeated word searches.
+
+### Next work in priority order
+
+1. [ ] **Preserve new clipboard copies on GNOME.** In [paste.js](app/paste.js)
+   reproduce a copy after saving the first clipboard while reading the
+   second selection. Cancel before overwriting changed data. Verify newer
+   contents survive on either selection, including cancellation and slow reads.
+2. [ ] **Run fork CI.** Cover branch pushes or PRs into main. Review the
+   upstream-only conditions in [ci.yml](.github/workflows/ci.yml) for
+   Windows focus and typing, Linux packages and dual displays. Preserve
+   trusted-runner restrictions. Add an isolated Electron chats smoke run
+   with memory on and a default-mode check with all fork switches off.
+3. [ ] **Verify R8 data and recovery on a packaged build.** Migrate a copy
+   of P01 and R7 history, restart and check chat selection, skill links and
+   drafts. Exercise unavailable OS key storage, workspace switches, revoked
+   sharing, pinned cards, edits and deletion. Inspect mock outgoing requests
+   for stale context. Interrupt a demo at each step and verify no duplicate
+   input. Confirm users can distinguish removing a card from deleting its source.
+4. [ ] **Qualify voice and desktop actions on each target OS.** Record Arabic
+   and English wake misses, false wakes, echo, headset changes, lock/unlock,
+   offline recovery and Stop latency. Check focus changes and multi-display
+   input. Verify no replay after correction, cancellation or reconnect.
+   Record OS, hardware, provider and flags with each result.
+5. [ ] **Decide the distribution model before shipping.** For an independent
+   build, assign distinct app identity, profile and installer, configure
+   signing, update feed and support links. Test coexistence, backup, upgrade
+   and rollback without touching the upstream profile. For an internal
+   experiment, document the upstream feed and keep update checks off in
+   test profiles. Preserve license and attribution in either case.
+6. [ ] **Measure performance before adding infrastructure.** Run the F02,
+   F04 and vault benchmarks with cold and warm profiles. Track p50/p95,
+   RAM, CPU and idle power. Test the 300,000-term fallback, dense search,
+   deletion and restart with the real keystore. Compare an external index
+   only if the measured workload justifies its cost.
+7. [ ] **Reduce maintenance risk incrementally.** Add integration tests
+   around voice, task and memory boundaries before extracting them from
+   main.js. Trace deprecated transitive dependencies to their owners and
+   retest installation and packaging after targeted upgrades.
+
+Mobile adapters, arbitrary desktop skill recording and an external vector
+service remain outside the verified desktop scope. Revisit them separately.
+
 **First, make everyday commands dependable.** You should be able to install Opensky, open an app, scroll a page, type in the intended window and stop the moment you take over. A missed command is frustrating. A command that reaches the wrong window can do harm. We fix that risk first.
 
 Until 31 December 2026, we’re focusing on fixing bugs instead of adding new features. [Here’s why, and how you can help](ANNOUNCEMENT.md).
