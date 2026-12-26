@@ -338,6 +338,14 @@ function openMemory({ directory, safeStorage, enabled = false }) {
         return row ? JSON.parse(read(row.body)) : null;
       });
     },
+    latestRequest(workspace, chat, expected) {
+      if (head(workspace, chat) !== expected) return;
+      const [row] = all(
+        "SELECT * FROM events WHERE chat=? AND kind='user' ORDER BY revision DESC LIMIT 1",
+        chat,
+      );
+      return row ? decode(row) : undefined;
+    },
     history(workspace, chat, after = 0) {
       if (!Number.isSafeInteger(after) || after < 0)
         throw Error("Invalid cursor");

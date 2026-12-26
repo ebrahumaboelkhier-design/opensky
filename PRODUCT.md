@@ -1281,7 +1281,7 @@ flowchart LR
 | Part | Files |
 | --- | --- |
 | Where everything comes together | [main.js](app/main.js) |
-| Parallel tasks | [task-engine.js](app/task-engine.js), [local-plan.js](app/local-plan.js), [early-actions.js](app/early-actions.js), [desktop-memory.js](app/desktop-memory.js), [workspace-memory.js](app/workspace-memory.js) |
+| Parallel tasks | [task-engine.js](app/task-engine.js), [task-review.js](app/task-review.js), [local-plan.js](app/local-plan.js), [early-actions.js](app/early-actions.js), [desktop-memory.js](app/desktop-memory.js), [workspace-memory.js](app/workspace-memory.js) |
 | Understanding a request | [commands.js](app/commands.js), [shortcuts.js](app/shortcuts.js), [phrases.json](app/phrases.json), [languages.js](app/languages.js), [conversation.js](app/conversation.js), [workflows.js](app/workflows.js) |
 | Checks, questions and numbers | Everything in [app/controls](app/controls) |
 | Mouse, keyboard and screen | [native.js](app/native.js), [pointer.js](app/pointer.js), [input-guard.js](app/input-guard.js), [paste.js](app/paste.js), [share.js](app/share.js), [linux.js](app/linux.js), [gnome.js](app/gnome.js), [wayland.js](app/wayland.js), [windows-apps.js](app/windows-apps.js) |
@@ -1442,4 +1442,8 @@ Each switch is optional. Remove all three to return to standard behavior.
 - **TASK-4**. Review the screen first. For an unstarted suffix type `/resume scroll down` using the exact remaining labels separated by “ then ”. A question mark means the step may have run. Only if you checked that it worked, type `/resume verified scroll down` for a remaining scroll or `/resume verified` if nothing follows. Otherwise give a new instruction. Local scroll delivery and launches without foreground evidence require this check.
 - **TASK-5**. With workspace memory, `/progress` shows the latest typed model request's last attempted batch position. Read the original with `/memory` or `/chats`. Verify results and ask for remaining work yourself. A model reply does not confirm completion. General model jobs, voice, workflows and sensitive input cannot be replayed from a plan.
 
-Use `node --test test/f04.test.js` for isolated checks and `node scripts/bench-f04.js` for synthetic scheduling timings.
+- **TASK-6**. With both task and memory switches, `/progress` shows the last eight recorded steps. “Attempted” means the app entered the step, “guard checked” means its input check returned without a warning, and “uncertain” requires inspection. None proves that the whole job succeeded.
+- **TASK-7**. To ask for a fresh review, first enable earlier messages for the selected chat and connection in Chats. Check the screen you are sharing. Type `/review-task #1` using the actual number from `/progress`. This sends the latest saved typed goal, bounded attempt metadata and one new full screenshot to the selected model. Review suggests what remains. Nothing in its response is run. Submit a fresh instruction to continue. The review is unavailable while listening, learning, reviewing input, using numbered controls, in window-only or restricted Wayland mode, and for Live and MiniCPM connections.
+- **TASK-8**. Review uses a single inference with a 45-second deadline and no automatic retries. ChatGPT starts a separate ephemeral thread without the desktop function. HTTP clients use a separate request without action tools. Check the result yourself if the model cannot return a structured review.
+
+Use `node --test test/f04.test.js test/task-review.test.js test/subscription.test.js test/typed-command.test.js` for isolated checks and `node scripts/bench-f04.js` for synthetic scheduling timings.

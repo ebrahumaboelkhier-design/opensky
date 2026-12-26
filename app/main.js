@@ -2988,6 +2988,21 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
             : null,
         still,
       });
+      if (tasks && token === epoch && !resolveStep && !signal.aborted)
+        memory?.checked(
+          live,
+          index,
+          !!(
+            feedback ||
+            guard.skipped ||
+            guard.uncertain ||
+            guard.unverified ||
+            guard.unverifiedClick ||
+            guard.unverifiedLaunch ||
+            guard.unfinished ||
+            guard.blocked
+          ),
+        );
       if (feedback) result = [result, feedback].filter(Boolean).join(" ");
     };
     if (before.pressed) {
@@ -3307,7 +3322,7 @@ function contextTarget() {
   const name = mode === "custom" ? config.customBaseUrl : serviceName(mode);
   return { ...target, label: name + " · " + (model || "Auto") };
 }
-function connect() {
+function connect(reviewOnly = false) {
   if (waylandOnly) throw Error(tr(localOnlyMessage));
   if (!configured())
     throw Error(
@@ -3316,7 +3331,10 @@ function connect() {
       ),
     );
   clearTimeout(idleTimer);
-  if (live) return live;
+  if (live) {
+    if (reviewOnly) throw Error("Review needs a fresh connection.");
+    return live;
+  }
   const mode = provider();
   const key = apiKey();
   if (slots[mode] && mode !== "custom" && !key)
@@ -3338,6 +3356,8 @@ function connect() {
     deepseek: DeepSeek,
     custom: CustomGateway,
   }[mode];
+  if (reviewOnly && typeof Client?.prototype.reviewFrame !== "function")
+    throw Error("Review unavailable on this connection.");
   let settled;
   // Only when a request is on its way. While somebody is still talking, the
   // bar stays, with Stop in reach.
@@ -3394,6 +3414,7 @@ function connect() {
   let lastPacket;
   const omni = omniEnabled();
   const client = new Client(key, {
+    reviewOnly,
     omni,
     omniReadOnly: omni && process.argv.includes("--omni-read-only"),
     omniPreview:
@@ -3625,6 +3646,7 @@ function connect() {
         phase = working ? "request" : "listening";
       // A picture from a moment ago comes with the counts from back then.
       const track =
+        !reviewOnly &&
         motionEnabled &&
         !windowOnly.active &&
         !compositor &&
@@ -3638,7 +3660,8 @@ function connect() {
           previous: lastPacket?.id,
           clip: omni ? clip : null,
         };
-      const { frame: sample, hands } = (!clip &&
+      const { frame: sample, hands } = (!reviewOnly &&
+        !clip &&
         !windowOnly.active &&
         background !== true &&
         guard.takeFrame()) || {
@@ -4235,6 +4258,45 @@ ipcMain.on("command", (event, input, editor) => {
   if (!fromBar(event) || typeof input !== "string") return;
   if (!input.trim()) return;
   if (input.trim() === "/chats" && editor === undefined) return openChats();
+  if (tasks && /^\/review-task(?:\s|$)/iu.test(input.trim())) {
+    if (
+      editor !== undefined ||
+      busy ||
+      voice ||
+      lesson ||
+      reviewing() ||
+      waylandOnly ||
+      windowOnly.active ||
+      numbers.active
+    )
+      return;
+    const number = Number(
+      /^\/review-task\s+#?(\d+)$/iu.exec(input.trim())?.[1],
+    );
+    stop();
+    request = null;
+    try {
+      const target = contextTarget();
+      const load = memory?.reviewSource(number, target);
+      if (!load)
+        return end(
+          "note",
+          "Use /review-task with the number from /progress. Check sharing in Chats.",
+        );
+      request = {
+        readOnly: true,
+        inspect: true,
+        text: "/review-task",
+        reviewTask: true,
+      };
+      return run("/review-task", undefined, undefined, {
+        load,
+        scope: target.id,
+      });
+    } catch {
+      return end("note", "Workspace memory unavailable.");
+    }
+  }
   if (tasks && input.trim() === "/progress" && editor === undefined) {
     if (reviewing() || busy || lesson || waylandOnly) return;
     stop();
@@ -4347,7 +4409,7 @@ ipcMain.on("next", (event, act, updateRequest) => {
   if (act === "listen") return ui("listen");
   if (act !== "retry" && act !== "carry") return;
   // A stale retry for a local lesson must not reopen the microphone.
-  if (lesson || request === null) return;
+  if (lesson || request === null || request?.reviewTask) return;
   // A live conversation has no words to repeat.
   if (!request) return ui("listen");
   const { text, number } = request;
@@ -4380,7 +4442,7 @@ ipcMain.on("next", (event, act, updateRequest) => {
     number,
   );
 });
-async function run(input, command, localPlan) {
+async function run(input, command, localPlan, review) {
   if (desktopCommand(input))
     return end("note", tr("Type computer commands in the bar."));
   if (windowOnly.active && !windowOnly.pin) {
@@ -4391,13 +4453,15 @@ async function run(input, command, localPlan) {
     return end("note", tr("Type browser commands in the bar."));
   acted = false;
   if (command === undefined) numbers.clear();
-  const step = localPlan
-    ? { action: "plan" }
-    : command === undefined
-      ? shortcuts.match(input, config.language)
-      : { action: "numbers", command };
+  const step = review
+    ? { action: "review" }
+    : localPlan
+      ? { action: "plan" }
+      : command === undefined
+        ? shortcuts.match(input, config.language)
+        : { action: "numbers", command };
   const target = !step && pointTarget(input, config.language);
-  const saved = !localPlan && isWorkflow(input);
+  const saved = !review && !localPlan && isWorkflow(input);
   // File operations stay local on GNOME. Replay still requests sharing.
   const localWorkflow = driver.gnome && saved && managesWorkflows(input);
   if (!saved && !step && !configured() && !target) {
@@ -4446,6 +4510,34 @@ async function run(input, command, localPlan) {
       if (token !== epoch) return;
       await windowOnly.verify();
       if (token !== epoch) return;
+    }
+    if (review) {
+      const client = connect(true);
+      const load = () =>
+        token === epoch &&
+        client === live &&
+        targets.get(client)?.id === review.scope &&
+        contextTarget()?.id === review.scope &&
+        !reviewing() &&
+        !windowOnly.active &&
+        review.load();
+      try {
+        const report = await require("./task-review").reviewTask(
+          tasks,
+          client,
+          load,
+          guard.signal,
+        );
+        if (token === epoch && client === live) {
+          stop();
+          request = null;
+          end("reply", report);
+        }
+      } catch {
+        if (token === epoch)
+          stop("Review unavailable. Check the screen before continuing.");
+      }
+      return;
     }
     if (localPlan) {
       const { plan, store } = localPlan;

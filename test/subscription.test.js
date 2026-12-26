@@ -1197,3 +1197,69 @@ test("ChatGPT pauses after 20 rounds instead of calling it a failure", async () 
   }
   assert.equal(events.filter(Array.isArray).length, 20);
 });
+
+test("a one-shot review starts a fresh ephemeral thread without desktop tools", async () => {
+  const { bot, events } = client(Mock, {
+    reviewOnly: true,
+    frame: async () => "data:image/jpeg;base64,YQ==",
+  });
+  const { reviewTask } = require("../app/task-review");
+  const { TaskEngine } = require("../app/task-engine");
+  const p = reviewTask(new TaskEngine(), bot, () => "saved goal");
+  await tick();
+  const thread = bot.server.messages.find((x) => x.method === "thread/start").p;
+  assert.equal(thread.ephemeral, true);
+  assert.deepEqual(thread.dynamicTools, []);
+  assert.deepEqual(thread.environments, []);
+  assert.equal(thread.sandbox, "read-only");
+  const params = { threadId: "test", turnId: "turn" };
+  await bot.receive({
+    method: "item/completed",
+    params: {
+      ...params,
+      item: {
+        type: "agentMessage",
+        text: JSON.stringify({
+          visible: ["New window"],
+          uncertain: [],
+          remaining: [],
+        }),
+      },
+    },
+  });
+  await bot.receive({
+    method: "turn/completed",
+    params: { ...params, turn: { id: "turn", status: "completed" } },
+  });
+  assert.match(await p, /New window/);
+  assert.deepEqual(events, []);
+  await assert.rejects(bot.ask("scroll down"), /Review only/);
+  bot.close();
+});
+test("ChatGPT review discards tool calls and late replies after Stop", async () => {
+  const { reviewTask } = require("../app/task-review");
+  const { TaskEngine } = require("../app/task-engine");
+  for (const action of ["stop", "tool"]) {
+    const { bot, events } = client(Mock, {
+      reviewOnly: true,
+      frame: async () => "data:image/jpeg;base64,YQ==",
+    });
+    const controller = new AbortController();
+    const p = reviewTask(
+      new TaskEngine(),
+      bot,
+      () => "goal",
+      controller.signal,
+    );
+    await tick();
+    assert.equal(bot.current.id, "turn");
+    if (action === "stop") controller.abort();
+    else await bot.receive(tool);
+    await assert.rejects(p);
+    await bot.receive(tool);
+    assert.equal(bot.server.messages.at(-1).result.success, false);
+    assert.equal(bot.current, null);
+    assert.deepEqual(events, []);
+    bot.close();
+  }
+});

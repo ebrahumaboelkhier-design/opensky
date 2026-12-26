@@ -96,4 +96,4 @@ function contextFor(rows, input, limit, pin = "") {
   packet.turns.sort((a, b) => a.id - b.id);
   return (packet.note || packet.turns.length) && fits() ? render() : "";
 }
-module.exports = { contextFor, destination };
+module.exports = { contextFor, destination, clean };

@@ -358,3 +358,19 @@ Without memory, the local plan lasts only in this process. A paused voice
 launch is eligible for 30 seconds in the current client only. Resume requires
 a fresh instruction. Never confirm uncertain steps without looking first.
 Removing --parallel-tasks leaves stored records in place and disables recovery.
+
+### Explicit task review
+
+The encrypted model slot retains up to 64 recent step positions and guard
+outcomes. With both task and memory switches, typing `/review-task #N`
+authorizes one new full screenshot and an extract of the latest typed goal
+and attempt metadata for the selected connection. The number is chat-local.
+The destination must have context sharing enabled for this chat. A change
+of model is possible only after enabling that destination. The same account
+and gateway limitations as P03 apply. Historical step results and screen
+content are untrusted. No saved assistant response, pinned note, voice
+clip or tool arguments are included. The goal passes the P03 credential
+heuristic, which cannot recognize every secret. Do not request review with
+sensitive material on screen. The app does not save this review as a new
+chat turn. Provider retention policies still apply. Stop cannot retract
+data already sent. Review cannot approve or dispatch desktop input.

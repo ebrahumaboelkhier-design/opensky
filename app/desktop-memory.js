@@ -1,5 +1,5 @@
 // Main process only. Local storage does not imply consent to send history.
-const { contextFor } = require("./chat-context");
+const { contextFor, clean } = require("./chat-context");
 const checkpoint = (text) => ({ kind: "checkpoint", text });
 
 function desktopMemory(options) {
@@ -147,6 +147,7 @@ function desktopMemory(options) {
               revision: revision - 1,
               provider: label(client.provider),
               model: label(client.model),
+              steps: [],
               batch: 0,
               index: 0,
               total: 0,
@@ -187,7 +188,73 @@ function desktopMemory(options) {
       if (index === 0) p.batch++;
       p.index = index + 1;
       p.total = total;
+      p.steps.push({ batch: p.batch, index: p.index, result: "attempted" });
+      if (p.steps.length > 64) p.steps.shift();
       track("started");
+    },
+    checked(client, index, uncertain) {
+      const p = active?.progress;
+      const step = p?.steps.at(-1);
+      if (
+        !step ||
+        active.client !== client ||
+        step.index !== index + 1 ||
+        step.batch !== p.batch
+      )
+        return;
+      step.result = uncertain ? "uncertain" : "guard checked";
+      track("started");
+    },
+    reviewSource(number, target) {
+      if (
+        !options.tasks ||
+        !db ||
+        active ||
+        !target?.id ||
+        !Number.isSafeInteger(number) ||
+        number < 1
+      )
+        return;
+      const w = workspace,
+        c = chat,
+        head = revision;
+      const load = () => {
+        if (
+          !db ||
+          active ||
+          workspace !== w ||
+          chat !== c ||
+          revision !== head ||
+          db.preferences(w, c).scope !== target.id
+        )
+          return;
+        const p = db.localPlan(w, c, undefined, "model");
+        if (!p || p.revision !== number) return;
+        const event = db.latestRequest(w, c, head);
+        if (event?.revision !== number || event.kind !== "user") return;
+        const goal = clean(event.text);
+        if (!goal || goal === "[omitted]") return;
+        const data = {
+          goal,
+          lastBatch: p.batch,
+          lastAttempt: p.index,
+          batchSize: p.total,
+        };
+        const fits = () =>
+          Buffer.byteLength(JSON.stringify(data)) <=
+          Math.min(4800, target.limit);
+        if (!fits()) return;
+        data.recent = [];
+        for (const step of (p.steps ?? []).slice().reverse()) {
+          data.recent.unshift([step.batch, step.index, step.result]);
+          if (!fits()) {
+            data.recent.shift();
+            break;
+          }
+        }
+        return fits() ? JSON.stringify(data) : undefined;
+      };
+      if (load()) return load;
     },
     report() {
       const p = db?.localPlan(workspace, chat, undefined, "model");
@@ -201,6 +268,9 @@ function desktopMemory(options) {
         p.batch
           ? "Batch " + p.batch + " · last attempted " + p.index + "/" + p.total
           : "",
+        ...(p.steps ?? [])
+          .slice(-8)
+          .map((s) => "  " + s.batch + "." + s.index + " · " + s.result),
         "Check the result before continuing.",
       ]
         .filter(Boolean)

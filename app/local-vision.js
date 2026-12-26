@@ -229,6 +229,33 @@ class LocalVision {
     if (this.closed) return;
     this.speech.push(bytes);
   }
+  async reviewFrame(instructions, packet, frame, signal, check) {
+    if (!this.here) {
+      if (this.studio) {
+        if ((await studioModel(this.request, signal)) !== this.model)
+          throw Error("Studio model changed.");
+      } else await verifyOllama(this.model, this.request, signal);
+    }
+    check();
+    const user = this.studio
+      ? {
+          role: "user",
+          content: [
+            { type: "text", text: packet },
+            {
+              type: "image_url",
+              image_url: { url: this.here ? this.sized(frame) : frame },
+            },
+          ],
+        }
+      : { role: "user", content: packet, images: [frame.split(",")[1]] };
+    return this.complete(
+      [{ role: "system", content: instructions }, user],
+      false,
+      signal,
+      { textOnly: true, check },
+    );
+  }
   async complete(messages, point, signal, options = {}) {
     const { textOnly = false, schema = strict(this) } = options;
     const { studio, here } = this;
@@ -277,6 +304,7 @@ class LocalVision {
         "The local model took more than {seconds} seconds to reply. Try a smaller model or a shorter request.",
         this.tr,
       );
+    options.check?.();
     const response = await this.request(url, {
       method: "POST",
       redirect: "error",
@@ -306,6 +334,11 @@ class LocalVision {
     if (requestSignal.aborted) throw requestError();
     const choice = data?.choices?.[0];
     const message = studio ? choice?.message : data?.message;
+    if (
+      options.check &&
+      (message?.tool_calls?.length || message?.function_call)
+    )
+      throw Error("Review cannot use tools.");
     if (typeof message?.content !== "string")
       throw Error("Missing local model response.");
     // A token limit can leave parseable JSON or coordinates. Older servers

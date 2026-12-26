@@ -134,6 +134,63 @@ class ChatCompletions {
     this.previewController?.abort();
     this.previewController = null;
   }
+  async sendPayload(payload, requestSignal, onText) {
+    const { label } = this.constructor;
+    const endpoint = this.constructor.endpoint ?? this.endpoint;
+    requestSignal.throwIfAborted();
+    const res = await this.request(endpoint, {
+      method: "POST",
+      redirect: "error",
+      signal: requestSignal,
+      headers: {
+        ...(this.key ? { Authorization: "Bearer " + this.key } : {}),
+        "Content-Type": "application/json",
+        ...this.constructor.headers,
+      },
+      body: JSON.stringify(
+        require("./f02").effortPayload(payload, this.provider, this.effort?.()),
+      ),
+    }).catch((e) => {
+      throw Error(this.failure(e));
+    });
+    if (!res.ok)
+      throw Error(
+        {
+          401: "Check your " + label + " API key.",
+          402: label + " needs more credits.",
+          429: label + " rate limit reached. Try again shortly.",
+        }[res.status] ||
+          label +
+            " returned " +
+            res.status +
+            // From 500 on it's the server that failed, not the request.
+            (res.status < 500 ? ". Check model availability." : "."),
+      );
+    return this.read(res, requestSignal, onText, label);
+  }
+  async reviewFrame(instructions, packet, frame, signal, check) {
+    const payload = this.payload(
+      [
+        { role: "system", content: instructions },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: packet },
+            { type: "image_url", image_url: { url: frame } },
+          ],
+        },
+      ],
+      true,
+    );
+    if (payload.tools?.length) throw Error("Review must be read only.");
+    if (payload.input) payload.max_output_tokens = 800;
+    else payload.max_completion_tokens = 800;
+    check();
+    const message = await this.sendPayload(payload, signal, () => {});
+    if (message?.tool_calls?.length || message?.function_call)
+      throw Error("Review cannot use tools.");
+    return message?.content;
+  }
   async ask(text, audio, pending, context = "") {
     this.stopPreview();
     if (this.closed) return;
@@ -149,7 +206,6 @@ class ChatCompletions {
         : null;
     const readOnly = !!(clip && (this.systemAudio || this.omniReadOnly));
     const { label } = this.constructor;
-    const endpoint = this.constructor.endpoint ?? this.endpoint;
     const turn = pending?.controller ?? new AbortController();
     this.turn = turn;
     try {
@@ -240,45 +296,12 @@ class ChatCompletions {
           turn.signal,
           AbortSignal.timeout(90000),
         ]);
-        const res = await this.request(endpoint, {
-          method: "POST",
-          redirect: "error",
-          signal: requestSignal,
-          headers: {
-            ...(this.key ? { Authorization: "Bearer " + this.key } : {}),
-            "Content-Type": "application/json",
-            ...this.constructor.headers,
-          },
-          body: JSON.stringify(
-            require("./f02").effortPayload(
-              this.payload(messages, dialogue || readOnly),
-              this.provider,
-              this.effort?.(),
-            ),
-          ),
-        }).catch((e) => {
-          throw Error(this.failure(e));
-        });
-        if (!res.ok)
-          throw Error(
-            {
-              401: "Check your " + label + " API key.",
-              402: label + " needs more credits.",
-              429: label + " rate limit reached. Try again shortly.",
-            }[res.status] ||
-              label +
-                " returned " +
-                res.status +
-                // From 500 on it's the server that failed, not the request.
-                (res.status < 500 ? ". Check model availability." : "."),
-          );
-        const message = await this.read(
-          res,
+        const message = await this.sendPayload(
+          this.payload(messages, dialogue || readOnly),
           requestSignal,
           (partial) => {
             if (!turn.signal.aborted) this.status(partial);
           },
-          label,
         );
         if (turn.signal.aborted) return;
         if (!message) throw Error("No response from " + label + ".");

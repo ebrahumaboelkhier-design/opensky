@@ -196,9 +196,14 @@ function loadCommand(t, Client, driver = {}, cursor, options = {}) {
     createRequire(main),
     path.dirname(main),
     fakeBar,
-    options.platform
+    options.platform || options.parallel
       ? Object.create(process, {
-          platform: { value: options.platform },
+          argv: {
+            value: options.parallel
+              ? [...process.argv, "--parallel-tasks"]
+              : process.argv,
+          },
+          platform: { value: options.platform ?? process.platform },
           env: { value: {} },
         })
       : process,
@@ -1543,4 +1548,53 @@ test("typed model turns persist locally and /memory never asks a provider", asyn
   const reopened = desktopMemory(options);
   t.after(() => reopened.close());
   assert.equal(reopened.recall(), "interrupted\n\nDescribe another picture");
+});
+
+test("the bar reviews the selected task without normal command submission or retry", async (t) => {
+  const calls = [];
+  const memory = {
+    cancel() {},
+    reviewSource(n, target) {
+      calls.push(["load", n]);
+      if (n === 7 && target?.id) return () => "goal";
+    },
+  };
+  class Client {
+    constructor(_, callbacks) {
+      Object.assign(this, callbacks);
+      assert.equal(this.reviewOnly, true);
+    }
+    close() {}
+    interrupt() {
+      this.cancel();
+    }
+    ask() {
+      assert.fail("ordinary provider dispatch");
+    }
+    async reviewFrame(_, packet, frame) {
+      calls.push([packet, frame]);
+      return JSON.stringify({
+        visible: ["Review OK"],
+        uncertain: [],
+        remaining: [],
+      });
+    }
+  }
+  const command = loadCommand(t, Client, {}, () => ({ x: 0, y: 0 }), {
+    parallel: true,
+    memory,
+    media: () => "data:image/jpeg;base64,YQ==",
+  });
+  await command({ senderFrame: {} }, "/review-task 7");
+  assert.deepEqual(calls, []);
+  await command({}, "/review-task 8");
+  assert.match(command.last().text, /Check sharing/);
+  await command({}, "/review-task #7");
+  assert.match(command.last().text, /Review OK/);
+  await command.retry();
+  assert.deepEqual(calls, [
+    ["load", 8],
+    ["load", 7],
+    ["goal", "data:image/jpeg;base64,YQ=="],
+  ]);
 });
