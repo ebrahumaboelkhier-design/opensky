@@ -687,7 +687,7 @@ On a Mac, the part of Opensky that checks where keys go starts when the bar open
 | **ACT-3** | Typing and keys only go to the window they were meant for, and to the box in it that had the keyboard. If another window is in front, or none for longer than a moment, or another box has the keyboard, or the words in the box were changed by someone else, Opensky stops. It can check this on a Mac, on Windows and on X11. On Wayland, the whole screen has to look the same. If an app doesn’t say which box has the keyboard, the check gets stricter, never weaker. If you click something or press a key right after Opensky’s own click or keys, or click while it types, the rest of the text doesn’t follow you there. On Linux, Opensky can’t count your clicks, so the whole window has to look the same. X11 can say that nobody has touched the mouse or keyboard since. Then the box counts, or in a window that never stands still, the place that Opensky itself just clicked. |
 | **ACT-4** | If nothing visibly changed, Opensky says that it isn’t sure. It never claims that something worked just because it clicked. After a final click, a window that appears on the next look counts as a result. A blinking caret alone doesn’t. |
 | **ACT-5** | If you’re holding a mouse button, Opensky waits up to 5 seconds for you to let go, and then pauses. If a drag begins while it borrows your mouse, it gives it back without clicking. Ordinary mouse movement doesn’t interrupt a request. Linux doesn’t say whether a button is down, so there Opensky waits up to 5 seconds for the shared pointer to rest, and then pauses. |
-| **ACT-6** | If Opensky uses the clipboard to type, it restores what you had there unless you copied something else. If it can’t confirm the clipboard still holds its own text in time, it skips the paste and leaves any newer copy alone. |
+| **ACT-6** | On GNOME, Opensky rechecks all saved formats before writing each selection. Changed or unreadable contents cancel the paste. After typing, it restores what you had there unless you copied something else. If it can’t confirm the clipboard still holds its own text in time, it skips the paste and leaves any newer copy alone. |
 | **ACT-7** | A change to the display layout stops work. A focus change cannot redirect pending input. If Opensky’s own step opens a window on another display in automatic mode, it skips the remaining actions and looks again. The Dock or taskbar making room doesn’t count as a layout change. A Mac can also signal a brightness change without naming a display setting. Opensky continues only if the same displays, main screen, positions, sizes, rotation and scale are confirmed. |
 | **ACT-8** | Windows drops input for an app that may do more than Opensky, such as one running as administrator. While that app is in front, this goes for every other window too. Windows still reports the input as sent, so Opensky looks at the app’s rights first, sends nothing and asks you to do the step yourself. If Windows accepts only part of a step, Opensky stops as well and asks you to check what happened. It can’t tell why then. |
 | **ACT-9** | While you type elsewhere, a voice task on Mac or Windows can still read, point and press a visible button directly. It rechecks the window and button before pressing. If it needs to borrow your pointer or use the keyboard, it pauses. |
@@ -1671,3 +1671,19 @@ OS key store. In one local comparison, R7 and R8 first searches took
 335.32 and 417.91 ms respectively. Median time over the next 15 searches
 was 94.56 and 0.19 ms. These timings exclude model inference, voice,
 rendering and real key store costs. See [R8 tests](test/f04-r8.test.js).
+
+
+## F04 R9 — clipboard and recall regression checks
+
+The GNOME fallback rereads each selection immediately before use. It
+compares item count, formats and bytes, checks Stop again, then writes.
+If the second selection changes, the first is restored only while the
+app still owns it. Electron cannot combine a comparison and a write
+atomically. A last-instant copy during that interval remains possible.
+
+Run `node --test test/paste.test.js test/f04-r8.test.js`. The memory
+fixtures restart with sharing revoked or storage unavailable. Check that
+new requests omit the pinned fact, and that reopening protected storage
+recovers the saved data. This does not retract earlier provider requests.
+The [branch workflow](.github/workflows/fast-interaction.yml) also runs
+the default desktop and workspace chat smoke checks on virtual X11.

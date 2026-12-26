@@ -2,7 +2,7 @@
 
 ## Office fork · fast interaction
 
-Branch `feature/fast-interaction` at `aa5de04` (F04 R8), compared with
+Branch `feature/fast-interaction` at `aa6dcb4` (F04 R9), compared with
 `main` at `987c88b`. The sections below this branch plan track upstream.
 Use [PRODUCT.md](PRODUCT.md) for switches and behavior and
 [SECURITY.md](SECURITY.md) for data handling. These features are opt-in.
@@ -29,17 +29,45 @@ gave median first searches of 490.16 and 467.94 ms. The median of the
 three warm-search medians fell from 110.33 to 0.12 ms. Keep cold start,
 memory and real keystore costs separate from repeated word searches.
 
+### F04 R9 — stabilization
+
+- [x] **Clipboard.** Three [regressions](test/paste.test.js) failed before
+  the fix and passed after it. Recheck every saved format before each
+  write. Abort on changed bytes, slow reads or Stop. See the remaining
+  timing limitation in [PRODUCT.md](PRODUCT.md#f04-r9--clipboard-and-recall-regression-checks).
+- [x] **Recall after restart.** Added two [tests](test/f04-r8.test.js) for
+  revoked chat retrieval, card sharing and unavailable protected storage.
+  Separately opened synthetic databases from P01 (`ac33646`) and R7
+  (`970309f`) twice with a mock keystore. P01 Arabic history and checkpoint,
+  R7 workspace, chat selection, note and skill ID survived.
+- [x] **Branch CI.** [Fast interaction](.github/workflows/fast-interaction.yml)
+  checks branch pushes on hosted Linux with read-only repository access.
+  It runs the unit suite, chat and default desktop smoke checks and three
+  synthetic benchmarks. Existing upstream native test restrictions remain.
+- [x] **Browser approval.** The first hosted run exposed a TypeError on
+  review display. The input counter snapshot shadowed the hands-free
+  controller. Renamed the snapshot and retained the post-approval input check.
+
+Local Linux Node 24 result: 1,878 passed, 0 failed, 8 platform skips.
+Headless Electron chat smoke and F02 passed. The full desktop smoke timed
+out locally without a display. The [hosted X11 run](https://github.com/ebrahumaboelkhier-design/opensky/actions/runs/52012861425)
+passed all steps after the browser approval fix, including default desktop,
+workspace chats and synthetic benchmarks.
+
+Synthetic timings on this runner, not live assistant latency:
+
+| Check | Observation |
+| --- | --- |
+| Two independent reads, 50 trials | Median 16.75 ms serial vs 8.49 ms parallel. Abort p95 1.70 ms. |
+| 10,000 short Arabic events | 687.29 ms first search, 0.16 ms median warm. Peak process RSS about 86 MiB with mock storage. |
+| 10,000 events with 33 terms each | Full-scan fallback returned the expected sources. 1,574.47 ms first search, 218.57 ms median of three warm queries. |
+
 ### Next work in priority order
 
-1. [ ] **Preserve new clipboard copies on GNOME.** In [paste.js](app/paste.js)
-   reproduce a copy after saving the first clipboard while reading the
-   second selection. Cancel before overwriting changed data. Verify newer
-   contents survive on either selection, including cancellation and slow reads.
-2. [ ] **Run fork CI.** Cover branch pushes or PRs into main. Review the
-   upstream-only conditions in [ci.yml](.github/workflows/ci.yml) for
-   Windows focus and typing, Linux packages and dual displays. Preserve
-   trusted-runner restrictions. Add an isolated Electron chats smoke run
-   with memory on and a default-mode check with all fork switches off.
+1. [ ] **Live clipboard validation.** Exercise GNOME clipboard managers,
+   large images, slow owners and a new copy at the instant of writing.
+2. [ ] **Native CI coverage.** Review trusted runner and source checks
+   before adapting Windows focus, Linux installer and dual-screen jobs.
 3. [ ] **Verify R8 data and recovery on a packaged build.** Migrate a copy
    of P01 and R7 history, restart and check chat selection, skill links and
    drafts. Exercise unavailable OS key storage, workspace switches, revoked
@@ -59,13 +87,13 @@ memory and real keystore costs separate from repeated word searches.
    test profiles. Preserve license and attribution in either case.
 6. [ ] **Measure performance before adding infrastructure.** Run the F02,
    F04 and vault benchmarks with cold and warm profiles. Track p50/p95,
-   RAM, CPU and idle power. Test the 300,000-term fallback, dense search,
+   RAM, CPU and idle power. Repeat the 300,000-term fallback and test dense search,
    deletion and restart with the real keystore. Compare an external index
    only if the measured workload justifies its cost.
 7. [ ] **Reduce maintenance risk incrementally.** Add integration tests
    around voice, task and memory boundaries before extracting them from
-   main.js. Trace deprecated transitive dependencies to their owners and
-   retest installation and packaging after targeted upgrades.
+   main.js. Track boolean via electron-builder and lodash.isequal via
+   electron-updater. Retest installation and packaging after upgrades.
 
 Mobile adapters, arbitrary desktop skill recording and an external vector
 service remain outside the verified desktop scope. Revisit them separately.
