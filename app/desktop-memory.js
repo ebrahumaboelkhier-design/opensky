@@ -5,8 +5,10 @@ const checkpoint = (text) => ({ kind: "checkpoint", text });
 function desktopMemory(options) {
   if (options.enabled !== true) return;
   let db, workspace, chat, revision, active;
-  let starting = false;
+  let starting = false,
+    search;
   function close() {
+    search?.abort();
     const current = db;
     db = active = undefined;
     try {
@@ -28,7 +30,7 @@ function desktopMemory(options) {
   try {
     db = require("./workspace-memory").openMemory(options);
     ({ workspace, chat, revision } = db.desktop());
-    const last = recent()[0];
+    const last = recent().find((row) => row.kind !== "note");
     if (last?.kind === "checkpoint" && last.text === "pending")
       append(checkpoint("interrupted"));
   } catch {
@@ -61,9 +63,68 @@ function desktopMemory(options) {
       unavailable();
     }
   }
+  function note(text) {
+    if (!db) return;
+    try {
+      append({ kind: "note", text });
+    } catch {}
+  }
+  function changeSkill(value) {
+    if (!db || active) throw Error("Memory unavailable");
+    if (value.id && db.pendingSkills(workspace).some((p) => p.id === value.id))
+      throw Error("Pending run");
+    const item = require("./skill-library").change(db, workspace, value);
+    note(
+      (value.remove ? "Removed" : value.id ? "Edited" : "Learned") +
+        " · " +
+        item.name +
+        " · " +
+        item.commands.join(" → "),
+    );
+    return item;
+  }
   return {
+    note,
+    changeSkill,
+    skills: () => db.skills(workspace),
+    cancelSearch: () => search?.abort(),
     browse(action = "list", value, target) {
       if (!db || active) throw Error("Journal not ready");
+      search?.abort();
+      let focus;
+      if (["vault", "skill", "jump"].includes(action)) {
+        if (value?.workspace !== workspace || value?.chat !== chat)
+          throw Error("Stale view");
+        if (action === "vault") {
+          search = new AbortController();
+          return db.search(workspace, value.query, {
+            model: value.semantic ? options.embeddingModel : null,
+            request: options.embeddingRequest,
+            signal: search.signal,
+            related: value.related
+              ? { chat, revision: value.related }
+              : undefined,
+          });
+        }
+        if (action === "skill") changeSkill(value);
+        else {
+          const limit = db.page(workspace, value.target).at(-1)?.revision;
+          if (
+            !Number.isSafeInteger(value.revision) ||
+            value.revision < 1 ||
+            value.revision > limit ||
+            !limit
+          )
+            throw Error("Unknown event");
+          focus = value.revision;
+          ({ workspace, chat, revision } = db.change(
+            { workspace, chat },
+            "openChat",
+            value.target,
+          ));
+        }
+        action = "list";
+      }
       if (action === "context") {
         if (
           !target ||
@@ -90,10 +151,19 @@ function desktopMemory(options) {
       const events = db.page(
         workspace,
         chat,
-        action === "older" ? value : undefined,
+        action === "older"
+          ? value
+          : focus
+            ? Math.min(focus + 12, revision + 1)
+            : undefined,
       );
       const settings = db.preferences(workspace, chat);
       return {
+        focus,
+        skills: db.skills(workspace),
+        pendingSkills: db.pendingSkills(workspace),
+        plan: db.localPlan(workspace, chat),
+        semantic: !!options.embeddingModel,
         context: target
           ? {
               scope: target.id,
@@ -110,7 +180,7 @@ function desktopMemory(options) {
         events,
       };
     },
-    ask(client, input, target) {
+    ask(client, input, target, audio, spoken = !!audio) {
       settle("interrupted");
       const turn = { client };
       let context = "";
@@ -133,7 +203,7 @@ function desktopMemory(options) {
         try {
           append({ kind: "user", text: input }, checkpoint("pending"));
           active = turn;
-          if (options.tasks) {
+          if (options.tasks && !spoken) {
             // Link to the encrypted user event. Never copy prompts, custom
             // roots, credentials or tool arguments into a progress record.
             const label = (value) =>
@@ -161,9 +231,11 @@ function desktopMemory(options) {
       // Some realtime clients synchronously interrupt during ask().
       starting = true;
       try {
-        const result = context
-          ? client.ask(input, undefined, undefined, context)
-          : client.ask(input);
+        const result = audio
+          ? client.ask(input, audio, undefined, context)
+          : context
+            ? client.ask(input, undefined, undefined, context)
+            : client.ask(input);
         return Promise.resolve(result).catch((error) => {
           if (active === turn) settle("interrupted");
           throw error;
@@ -284,7 +356,28 @@ function desktopMemory(options) {
         read: () => db.localPlan(w, c),
         save: (plan) => {
           if (w !== workspace || c !== chat) throw Error("Changed chat");
+          if (
+            plan.skillId &&
+            !plan.updated &&
+            db
+              .pendingSkills(w)
+              .some((p) => p.id === plan.skillId && p.chat !== c)
+          )
+            throw Error("Skill pending in another chat");
           db.localPlan(w, c, plan);
+          if (plan.skillId)
+            note(
+              "Skill · " +
+                plan.name +
+                " · " +
+                plan.state +
+                " · " +
+                plan.next +
+                "/" +
+                plan.commands.length +
+                " · " +
+                plan.id,
+            );
         },
       };
     },

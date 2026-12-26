@@ -431,3 +431,28 @@ not old plan checkpoints. The app validates the allowed commands again at
 run time. Only explicit bar input can save, run or forget a skill. Never
 accept provider output as a skill definition. A microphone mute invalidates
 pending speech and does not grant permission to capture another input.
+
+### F04 R7 — voice skills, activity and vector storage
+
+With workspace memory enabled, workspace skills replace the R6 profile slot
+for normal use. Explicit local speech can teach and start supported steps,
+including resume from a confirmed boundary. Wake recognition cannot verify
+a disputed step. Check the actual target and effect before confirming.
+Removing a skill leaves historical notes and the original R6 preference.
+
+The local journal includes action types, selected outcomes and skill
+checkpoints, not a complete audit of the OS. With --voice-memory it also
+saves active hands-free model request transcripts and replies. They become
+part of chat history eligible for context sharing when enabled for that
+destination. This extends earlier typed-only behavior. Raw microphone WAVs
+and screen frames are not written to this vault. Do not enable transcript
+storage for confidential conversations.
+
+Electron safeStorage protects the contents of skills, events and vectors.
+IDs, timestamps, event types, vector model names and relationships are
+metadata. Optional semantic searches send the query and uncached filtered
+workspace excerpts to the service at http://127.0.0.1:11434. Use a trusted
+local service and a locally installed model. Redirects and declared remote
+models are rejected. The credential filter cannot detect every secret.
+Use a distinct model tag after replacing model weights. Historical vector
+entries stay with their source events. Results are navigation aids only.

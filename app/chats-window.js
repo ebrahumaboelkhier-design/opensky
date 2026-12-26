@@ -10,13 +10,21 @@ function chatsWindow({ BrowserWindow, ipcMain, read, restore }) {
   ipcMain.handle("journal", (event, action, value) => {
     if (!owns(event)) return null;
     try {
-      return read(action, value);
+      const result = read(action, value);
+      return result?.catch ? result.catch(() => null) : result;
     } catch {
       return null;
     }
   });
-  ipcMain.on("journal-back", (event) => {
-    if (owns(event)) win.close();
+  let draft;
+  ipcMain.on("journal-back", (event, value) => {
+    if (!owns(event)) return;
+    draft =
+      typeof value === "string" &&
+      /^\/skill-(run|resume|verified) [\p{L}\p{M}\p{N} _-]{1,40}$/u.test(value)
+        ? value
+        : undefined;
+    win.close();
   });
   return {
     get open() {
@@ -47,7 +55,8 @@ function chatsWindow({ BrowserWindow, ipcMain, read, restore }) {
       panel.once("closed", () => {
         if (win === panel) {
           win = undefined;
-          restore();
+          restore(draft);
+          draft = undefined;
         }
       });
       panel

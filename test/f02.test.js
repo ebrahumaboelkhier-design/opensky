@@ -287,3 +287,17 @@ test("R6: interrupted local Omni HTTP reply cannot run tools or enter history", 
   assert.ok(!JSON.stringify(bot.history).includes("stale"));
   bot.close();
 });
+test("R7 local Omni includes enabled context alongside microphone input once", async () => {
+  const { bot, packets, errors } = gateway(false, { content: "sample" });
+  await bot.ask(
+    "question",
+    wave(Buffer.alloc(32000), 16000),
+    undefined,
+    "Saved chat excerpts",
+  );
+  assert.deepEqual(errors, []);
+  const parts = packets[0].messages.at(-1).content;
+  assert.equal(parts.filter((p) => p.text === "Saved chat excerpts").length, 1);
+  assert.ok(parts.some((p) => p.input_audio));
+  assert.ok(!JSON.stringify(bot.history).includes("Saved chat excerpts"));
+});

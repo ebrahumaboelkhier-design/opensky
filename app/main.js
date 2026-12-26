@@ -2888,6 +2888,7 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
     }
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
+    if (!lesson && /^[a-z_]{2,32}$/.test(a)) memory?.note?.("Attempt · " + a);
     const pointerInput = a.includes("click") || a === "scroll";
     physical = pointerInput || ["press", "type", "move", "open"].includes(a);
     if (voice && ownPointer && driver.typing()) guard.concurrent = true;
@@ -3043,7 +3044,18 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
     starts({ strokes: mac && a === "press" ? 1 : 0 });
     const stays = !localOnly && target ? guard.stays() : null;
     const verify = async () => {
-      if (localOnly) return;
+      if (localOnly && a === "scroll" && checkCapture?.skillScroll)
+        checkCapture.skillScroll(hand.scroll);
+      if (localOnly) {
+        if (
+          !lesson &&
+          token === epoch &&
+          !signal.aborted &&
+          /^[a-z_]{2,32}$/.test(a)
+        )
+          memory?.note?.("Local input · " + a);
+        return;
+      }
       if (token !== epoch) throw Error("Cancelled");
       if (a === "move") return guard.hover(s, before);
       const feedback = await guard.after(s, steps[index + 1], {
@@ -3075,6 +3087,23 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
             guard.unfinished ||
             guard.blocked
           ),
+        );
+      if (
+        !lesson &&
+        token === epoch &&
+        !signal.aborted &&
+        /^[a-z_]{2,32}$/.test(a)
+      )
+        memory?.note?.(
+          (feedback ||
+          guard.skipped ||
+          guard.uncertain ||
+          guard.unverified ||
+          guard.unverifiedClick ||
+          guard.unverifiedLaunch ||
+          guard.blocked
+            ? "Check · "
+            : "Processed · ") + a,
         );
       if (feedback) result = [result, feedback].filter(Boolean).join(" ");
     };
@@ -4061,6 +4090,27 @@ async function startHands(token) {
         if (client !== live || client.closed) throw Error("Connection closed.");
       },
       command: (text, parts) => {
+        const intent = text && require("./skill-library").spoken(text);
+        if (intent) {
+          if (
+            busy ||
+            !tasks ||
+            !memory ||
+            waylandOnly ||
+            numbers.active ||
+            windowOnly.active ||
+            lesson ||
+            reviewing() ||
+            setup?.active ||
+            (omni && process.argv.includes("--omni-read-only"))
+          )
+            return end(
+              "note",
+              "Use workspace memory and parallel tasks with an idle writable session.",
+            );
+          request = null;
+          return handleSkill(intent);
+        }
         if (
           !text ||
           text.startsWith("/") ||
@@ -4527,8 +4577,54 @@ const chats = require("./chats-window").chatsWindow({
   BrowserWindow,
   ipcMain,
   read: (action, value) => memory?.browse(action, value, contextTarget()),
-  restore: () => show({ listen: false }),
+  restore: async (draft) => {
+    memory?.cancelSearch?.();
+    await show({ listen: false });
+    if (draft && !voice && !busy) ui("draft", draft);
+  },
 });
+function handleSkill(intent) {
+  const { op, name, source } = intent;
+  try {
+    if (op === "learn") {
+      const item = memory.changeSkill({ name, source });
+      return finish(
+        "Saved · " + item.name + " · " + item.commands.join(" → "),
+        "reply",
+      );
+    }
+    const rows = memory.skills();
+    const lib = require("./skill-library");
+    if (op === "show")
+      return finish(
+        rows.map((s) => s.name + " · " + s.commands.join(" → ")).join("\n") ||
+          "No saved skills.",
+        "reply",
+      );
+    if (op === "forget") {
+      const item = rows.find((r) => lib.fold(r.name) === lib.fold(name));
+      if (!item) throw Error();
+      memory.changeSkill({ remove: true, id: item.id });
+      return finish("Removed · " + item.name, "reply");
+    }
+    if (!["run", "resume", "verified"].includes(op)) throw Error();
+    const store = memory.planStore(),
+      old = store.read();
+    const plan = lib.resolve(rows, op, name, old);
+    store.save(plan);
+    if (plan.state === "completed")
+      return finish(plans.describe(plan), "reply");
+    return run(plan.commands.slice(plan.next).join(" then "), undefined, {
+      plan,
+      store,
+    });
+  } catch {
+    return finish(
+      "Check the skill name and steps. Use /plan to review unfinished work.",
+      "reply",
+    );
+  }
+}
 function openChats() {
   if (waylandOnly || busy || reviewing() || lesson || voice || setup?.active)
     return;
@@ -4567,6 +4663,27 @@ ipcMain.on("command", (event, input, editor) => {
     if (!tasks)
       return end("note", "Start with --parallel-tasks to use local skills.");
     try {
+      if (memory) {
+        const parsed =
+          /^\/skill-(learn|show|run|resume|verified|forget|import)(?:\s+(.+))?$/u.exec(
+            input.trim(),
+          );
+        if (!parsed) return end("note", "Check /skill-show.");
+        const [, op, body = ""] = parsed;
+        if (op === "import" && config.localSkill)
+          return handleSkill({
+            op: "learn",
+            name: config.localSkill.name,
+            source: config.localSkill.commands.join(" then "),
+          });
+        const split = body.indexOf("=");
+        request = null;
+        return handleSkill({
+          op,
+          name: op === "learn" ? body.slice(0, split).trim() : body,
+          source: split < 0 ? "" : body.slice(split + 1).trim(),
+        });
+      }
       const result = require("./local-skill").skill(input, config.localSkill);
       if (!result) return end("note", "Check /skill-show.");
       if (result.save) write({ ...config, localSkill: result.save });
@@ -4669,6 +4786,12 @@ ipcMain.on("command", (event, input, editor) => {
         return end("reply", plans.describe(store.read()));
       }
       if (!body) return end("reply", plans.describe(old));
+      if (
+        op === "/plan" &&
+        old?.skillId &&
+        !["completed", "cancelled"].includes(old.state)
+      )
+        return end("reply", plans.describe(old));
       const plan =
         op === "/resume" ? plans.resume(old, body) : plans.createPlan(body);
       if (!plan) return end("note", "Check the steps with /plan.");
@@ -4943,8 +5066,33 @@ async function run(input, command, localPlan, review, micAudio) {
               };
               check();
               guard.localLaunch = undefined;
+              let at, before;
+              if (plan.skillId && step.action === "scroll" && !compositor) {
+                check.skillScroll = (point) => {
+                  at = point;
+                };
+                before = await guard.read();
+                check();
+              }
               await act([step], true, check);
-              launched = guard.localLaunch;
+              if (before && at) {
+                await delay(180);
+                check();
+                const after = await guard.read();
+                check();
+                return (
+                  !guard.skipped &&
+                  !guard.uncertain &&
+                  !guard.unverified &&
+                  !guard.blocked &&
+                  guard.scrollChanged(before, after, {
+                    ...at,
+                    mouse: at.mouse?.(),
+                    dy: step.dy,
+                  })
+                );
+              }
+              if (step.action === "open") launched = guard.localLaunch;
               // A delivered scroll alone proves nothing about the pixels.
               return (
                 step.action === "open" &&
@@ -5007,8 +5155,18 @@ async function run(input, command, localPlan, review, micAudio) {
       }
       const client = connect();
       const request =
-        memory && !lesson && !voice
-          ? memory.ask(client, input, targets.get(client))
+        memory &&
+        !lesson &&
+        (hands ? process.argv.includes("--voice-memory") : !voice)
+          ? memory.ask(
+              client,
+              input,
+              targets.get(client),
+              micAudio && hands && client.omni && omniEnabled()
+                ? micAudio
+                : undefined,
+              !!hands,
+            )
           : micAudio && hands && client.omni && omniEnabled()
             ? client.ask(input, micAudio)
             : client.ask(input);
@@ -5101,6 +5259,9 @@ else
       memory = require("./desktop-memory").desktopMemory({
         directory: app.getPath("userData"),
         safeStorage,
+        embeddingModel: process.argv
+          .find((v) => v.startsWith("--vault-model="))
+          ?.slice(14),
         tasks: !!tasks,
         enabled: true,
       });

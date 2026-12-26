@@ -280,6 +280,9 @@ class ChatCompletions {
           if (turn.signal.aborted) return;
           const { image: url, hint, prompt: mode } = shot;
           const content = [
+            ...(!i && audio && context
+              ? [{ type: "text", text: context }]
+              : []),
             i
               ? {
                   type: "text",

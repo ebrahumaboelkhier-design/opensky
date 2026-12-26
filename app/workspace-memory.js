@@ -123,6 +123,7 @@ function openMemory({ directory, safeStorage, enabled = false }) {
     return seal(value.trim());
   }
   return {
+    ...require("./vault").vault({ db, run, all, seal, read, atomic }),
     preferences(workspace, chat) {
       head(workspace, chat);
       const [row] = all(
@@ -143,7 +144,7 @@ function openMemory({ directory, safeStorage, enabled = false }) {
       head(workspace, chat);
       // Select a whole-turn boundary so an old reply cannot attach to the first request.
       const rows = all(
-        "SELECT * FROM events WHERE chat=? ORDER BY revision DESC LIMIT 96",
+        "SELECT * FROM events WHERE chat=? AND kind!='note' ORDER BY revision DESC LIMIT 96",
         chat,
       ).reverse();
       const start = rows.findIndex((row) => row.kind === "user");
@@ -164,7 +165,7 @@ function openMemory({ directory, safeStorage, enabled = false }) {
         if (!question) continue;
         older.push(question);
         for (const next of all(
-          "SELECT * FROM events WHERE chat=? AND revision>? AND revision<? ORDER BY revision LIMIT 3",
+          "SELECT * FROM events WHERE chat=? AND revision>? AND revision<? AND kind!='note' ORDER BY revision LIMIT 3",
           chat,
           question.revision,
           stop,
@@ -272,7 +273,7 @@ function openMemory({ directory, safeStorage, enabled = false }) {
     recent(workspace, chat) {
       head(workspace, chat);
       return all(
-        "SELECT * FROM events WHERE chat=? ORDER BY revision DESC LIMIT 4",
+        "SELECT * FROM events WHERE chat=? AND kind!='note' ORDER BY revision DESC LIMIT 4",
         chat,
       ).map(decode);
     },
@@ -318,9 +319,6 @@ function openMemory({ directory, safeStorage, enabled = false }) {
     localPlan(workspace, chat, plan, slot = "local") {
       return atomic(() => {
         head(workspace, chat);
-        db.exec(
-          "CREATE TABLE IF NOT EXISTS local_plans(chat TEXT REFERENCES chats ON DELETE CASCADE, slot TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY(chat,slot)) STRICT",
-        );
         if (plan !== undefined) {
           run(
             "INSERT OR REPLACE INTO local_plans VALUES (?,?,?)",

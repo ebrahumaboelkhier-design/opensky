@@ -1979,3 +1979,49 @@ test("R6: local skill saves only validated commands, rejects overwrite and forge
   assert.equal(saved[1].localSkill, undefined);
   bar.stop();
 });
+test("R7 wake learns and dispatches a skill without forwarding it to a provider", async (t) => {
+  const items = [],
+    saved = [];
+  const memory = {
+    cancel() {},
+    changeSkill(s) {
+      items.push({ ...s, id: "test", commands: ["open chrome"] });
+      return items[0];
+    },
+    skills: () => items,
+    planStore: () => ({ read: () => null, save: (p) => saved.push({ ...p }) }),
+  };
+  const { bar, clients, speak } = handsBar(
+    t,
+    "--wake-word",
+    {},
+    { memory, flags: ["--parallel-tasks"] },
+  );
+  const { captureId } = await bar.listen();
+  await speak(captureId, "أوبن سكاي، اتعلم مهارة صباح خطواتها افتح كروم");
+  assert.equal(items[0]?.name, "صباح");
+  assert.equal(saved.length, 0);
+  await speak(captureId, "شغل مهارة صباح");
+  assert.equal(saved[0]?.skillId, "test");
+  assert.equal(clients.length, 0);
+});
+test("R7 hands-free voice journaling requires opt-in and stores the active transcript", async (t) => {
+  const calls = [];
+  const memory = {
+    cancel() {},
+    reply() {},
+    ask(client, input, target, audio, spoken) {
+      calls.push([input, spoken]);
+      return client.ask(input, audio);
+    },
+  };
+  for (const flags of [[], ["--voice-memory"]]) {
+    const { bar, speak } = handsBar(t, "--wake-word", {}, { memory, flags });
+    const { captureId } = await bar.listen();
+    await speak(captureId, "ambient words");
+    await speak(captureId, "OpenSky describe this");
+    bar.stop();
+    assert.equal(calls.length, flags.length);
+  }
+  assert.deepEqual(calls, [["describe this", true]]);
+});

@@ -1580,3 +1580,43 @@ Verify standby or stop, then check for late commands. Compare repeated
 wake phrases, similar names and speaker playback at normal working volume.
 Measure missed wakes and false activations separately. Use synthetic samples
 and a test desktop, and never include recordings or device IDs in reports.
+
+## F04 R7 — workspace skills and connected memory
+
+Run `npm start -- . --workspace-memory --parallel-tasks --wake-word --voice-memory`.
+With the microphone off, type `/chats`. Choose the workspace, open Skills,
+and create or edit an ordered sequence. The window prepares a command in
+the bar. Press Enter to submit. R6's profile slot remains available without
+workspace memory. Use `/skill-import` once in the desired workspace to copy it.
+
+- **SKILL-1**. Teaching requires an explicit example of one to eight supported
+  actions (Chrome, Calculator, scroll up or down). No arbitrary script or
+  model output can become a skill. Teaching never executes it. Try
+  “أوبن سكاي، اتعلم مهارة صباح خطواتها افتح كروم وبعدين افتح الحاسبة”
+  followed by “شغل مهارة صباح”. English equivalents are “Learn skill Morning
+  steps open chrome then open calculator” and “Run skill Morning”.
+- **SKILL-2**. Each chat has one local plan. An unfinished skill links back
+  to its original chat and blocks replacement. After a pause, use
+  “كمل مهارة صباح” or `/skill-resume صباح` there. The next step follows the
+  last confirmed step. Review `/plan` when uncertain. Only if the effect
+  is visible, type `/skill-verified صباح` to count that step and run the
+  remaining steps. Otherwise use `/cancel-plan` and give fresh instructions.
+  Nothing restarts on its own.
+- **VAULT-1**. Memory shows recent messages, activity and skill progress
+  from this workspace. Find related searches from a message or activity.
+  Select a result to jump to its source. Similarity is computed on demand
+  using encrypted SQLite vectors and cosine scoring in batches of 32.
+  The default uses word frequencies. Add `--vault-model=MODEL` with the
+  name of an installed local Ollama embedding model and check Semantic
+  search to use dense vectors. The scan is linear, with up to 30 results.
+  Indexing uses up to 6,000 characters per event, 600 distinct terms for
+  word matching, and 300 characters for a query or source excerpt.
+- **VAULT-2**. Remove `--voice-memory` to omit hands-free model transcripts
+  and replies. The switch also allows enabled chat context on these turns.
+  Voice skill commands work independently of transcript storage. For
+  compatible microphone and screen input add `--omni-local` with a custom
+  numeric loopback API. Hands-free mode excludes system sound. Search does
+  not attach other chats to a provider request.
+
+Run `node --test test/f04-r7.test.js test/typed-command.test.js test/f02.test.js`
+and `electron scripts/smoke-chats.js` in an isolated desktop session.

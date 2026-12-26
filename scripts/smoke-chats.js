@@ -49,6 +49,17 @@ async function smoke() {
   const run = await open("ar");
   assert.equal(await run("document.documentElement.dir"), "rtl");
   assert.equal(await run("typeof window.sky"), "undefined");
+  await run('document.querySelector("[data-view=skills]").click()');
+  assert.equal(
+    await run('document.querySelector("h1").textContent'),
+    "المهارات",
+  );
+  await run('document.querySelector("#new-skill").click()');
+  assert.equal(
+    await run('document.querySelector(".editor select").value'),
+    "افتح كروم",
+  );
+  await run('document.querySelector("dialog").close()');
   await run('journal.browse("workspace","Studio")');
   await run('journal.browse("chat","Captions")');
   await run('document.querySelector("footer .pri").click()');
@@ -97,6 +108,35 @@ async function smoke() {
   }).context;
   assert.equal(saved.enabled, true);
   assert.equal(saved.pin, "Captions only");
+  async function waitFor(selector) {
+    for (let i = 0; i < 100; i++) {
+      if (
+        await read("!!document.querySelector(" + JSON.stringify(selector) + ")")
+      )
+        return;
+      await delay(20);
+    }
+    throw Error("Missing " + selector);
+  }
+  await read('document.querySelector("[data-view=skills]").click()');
+  await read('document.querySelector("#new-skill").click()');
+  await read(
+    'document.querySelector(".editor input").value="Morning";document.querySelector(".editor").requestSubmit()',
+  );
+  await waitFor(".skill");
+  assert.equal(memory.skills()[0].name, "Morning");
+  await read('document.querySelector("[data-view=vault]").click()');
+  await waitFor(".hit");
+  await read(
+    'document.querySelector("main input[type=search]").value="Sample";document.querySelector("main form").requestSubmit()',
+  );
+  await waitFor(".hit");
+  await read('document.querySelector(".hit").click()');
+  await waitFor(".matched");
+  assert.equal(
+    await read('document.querySelector(".matched p").textContent'),
+    "<b>Sample text</b>",
+  );
   chats.destroy();
 }
 app.whenReady().then(async () => {
