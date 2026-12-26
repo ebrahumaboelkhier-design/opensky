@@ -196,12 +196,14 @@ function loadCommand(t, Client, driver = {}, cursor, options = {}) {
     createRequire(main),
     path.dirname(main),
     fakeBar,
-    options.platform || options.parallel
+    options.platform || options.parallel || options.voiceLab
       ? Object.create(process, {
           argv: {
-            value: options.parallel
-              ? [...process.argv, "--parallel-tasks"]
-              : process.argv,
+            value: options.voiceLab
+              ? [...process.argv, "--voice-session-lab"]
+              : options.parallel
+                ? [...process.argv, "--parallel-tasks"]
+                : process.argv,
           },
           platform: { value: options.platform ?? process.platform },
           env: { value: {} },
@@ -224,6 +226,12 @@ function loadCommand(t, Client, driver = {}, cursor, options = {}) {
       { sender: webContents, senderFrame: webContents.mainFrame, ...event },
       action,
     );
+  const source = { sender: webContents, senderFrame: webContents.mainFrame };
+  submit.lost = (id) => ipcMain.emit("stop", source, "microphone", id);
+  submit.listen = () => handles.get("voice")(source);
+  submit.warm = () => ipcMain.emit("warm", source);
+  submit.pcm = (data, id, event = source) =>
+    ipcMain.emit("audio", event, data, id);
   submit.bar = fakeBar;
   submit.lesson = () => webContents.lesson;
   submit.retry = () => next({ sender: webContents }, "retry");
@@ -1597,4 +1605,84 @@ test("the bar reviews the selected task without normal command submission or ret
     ["load", 7],
     ["goal", "data:image/jpeg;base64,YQ=="],
   ]);
+});
+
+function voiceHarness(t, voiceLab, ready) {
+  const counts = { opens: 0, closes: 0, turns: 0 };
+  class Client {
+    constructor(_, callbacks) {
+      Object.assign(this, callbacks);
+      this.rate = 16000;
+      counts.opens++;
+    }
+    async voiceReady() {
+      await ready;
+    }
+    audio() {
+      counts.turns++;
+      this.done("Result");
+    }
+    close() {
+      counts.closes++;
+    }
+  }
+  const bar = loadCommand(t, Client, {}, () => ({ x: 0, y: 0 }), { voiceLab });
+  return { bar, counts };
+}
+test("R3: warm connection stays open across 100 replies and over 90s idle", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { bar, counts } = voiceHarness(t, false);
+  bar.warm();
+  const session = await bar.listen();
+  assert.equal(session.rate, 16000);
+  for (let n = 0; n < 100; n++) {
+    bar.pcm(new ArrayBuffer(640));
+    t.mock.timers.tick(95000);
+  }
+  assert.deepEqual(counts, { opens: 1, closes: 0, turns: 100 });
+  bar.stop();
+  bar.pcm(new ArrayBuffer(640));
+  assert.deepEqual(counts, { opens: 1, closes: 1, turns: 100 });
+});
+test("R3: reject stale microphone blocks across restart, nested frames and duplicate starts", async (t) => {
+  const { bar, counts } = voiceHarness(t, true);
+  const first = await bar.listen();
+  assert.equal(await bar.listen(), undefined);
+  bar.stop();
+  const next = await bar.listen();
+  assert.notEqual(first.captureId, next.captureId);
+  const data = new ArrayBuffer(640);
+  bar.lost(first.captureId);
+  bar.pcm(data, first.captureId);
+  bar.pcm(data, next.captureId, { senderFrame: {} });
+  bar.pcm(new ArrayBuffer(20), next.captureId);
+  bar.pcm(data, next.captureId);
+  bar.stop();
+  assert.equal(counts.turns, 1);
+});
+test("R3: Stop during connection rejects late startup and permits a new session", async (t) => {
+  const pending = Promise.withResolvers();
+  const { bar, counts } = voiceHarness(t, true, pending.promise);
+  const start = bar.listen();
+  await tick();
+  assert.equal(await bar.listen(), undefined);
+  bar.stop();
+  pending.resolve();
+  assert.equal(await start, undefined);
+  const next = await bar.listen();
+  bar.pcm(new ArrayBuffer(640), next.captureId);
+  bar.stop();
+  assert.deepEqual(counts, { opens: 2, closes: 2, turns: 1 });
+});
+test("R3: active lab capture keeps the warm client after idle", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { bar, counts } = voiceHarness(t, true);
+  bar.warm();
+  const { captureId } = await bar.listen();
+  for (let i = 0; i < 100; i++) {
+    t.mock.timers.tick(95000);
+    bar.pcm(new ArrayBuffer(640), captureId);
+  }
+  assert.deepEqual(counts, { opens: 1, closes: 0, turns: 100 });
+  bar.stop();
 });

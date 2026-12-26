@@ -252,6 +252,12 @@ const volatileStore = {
     sessionPlan = value;
   },
 };
+const voiceLab = process.argv.includes("--voice-session-lab")
+  ? new (require("./voice-session").VoiceSession)({
+      onEvent: ({ state, generation, at }) =>
+        console.info("Voice session", state, generation, at),
+    })
+  : null;
 const earlyActions = process.argv.includes("--early-actions");
 const motionEnabled =
   earlyActions ||
@@ -2032,6 +2038,7 @@ function cancel({ keepWarm = true } = {}) {
   if (!numbers.active) clearOverlay();
 }
 function stop(message = "") {
+  voiceLab?.stop();
   const blocked = message && guard.blocked && guard.reason;
   windowOnly.clear();
   candidate = undefined;
@@ -3763,7 +3770,15 @@ ipcMain.on("resize", (event, width, height) => {
     return;
   position({ width, height });
 });
-ipcMain.on("stop", (event, reason) => {
+ipcMain.on("stop", (event, reason, captureId) => {
+  if (
+    voiceLab &&
+    reason === "microphone" &&
+    !setup?.trial &&
+    (!fromBar(event) || captureId !== voiceLab.generation)
+  )
+    return;
+  if (voiceLab && setup?.trial && captureId !== undefined) return;
   if (setup?.trial) return setup.failedTrial();
   if (event.sender === bar?.webContents && reason === "microphone")
     return stop("Voice stopped. Check your microphone and try again.");
@@ -3776,15 +3791,22 @@ ipcMain.on("hide", () => {
   stop();
   if (!bar.isDestroyed()) hideBar();
 });
-ipcMain.on("audio", (_, bytes) => {
-  if (setup?.trial) return setup.audio(bytes);
-  if (!voice) return;
+ipcMain.on("audio", (event, bytes, captureId) => {
+  if (voiceLab && !fromBar(event)) return;
+  if (setup?.trial)
+    return captureId === undefined ? setup.audio(bytes) : undefined;
+  if (!voice || (voiceLab && !voiceLab.accept(captureId, "mic", bytes))) return;
   // While a question is open, nothing said reaches the AI.
   if (reviewing()) answer?.audio(bytes);
   else live?.audio(bytes);
 });
 ipcMain.handle("voice", async (event, automatic = false, trialId) => {
-  if (chats.open || event.sender !== bar?.webContents) return;
+  if (
+    chats.open ||
+    event.sender !== bar?.webContents ||
+    (voiceLab && !fromBar(event))
+  )
+    return;
   // A delayed trial request must never open a regular voice session.
   if (trialId !== undefined && (!setup?.trial || trialId !== setup.trialId))
     return;
@@ -3801,11 +3823,23 @@ ipcMain.handle("voice", async (event, automatic = false, trialId) => {
     }
     return { capture: false, rate: 16000 };
   }
+  const captureId = voiceLab?.begin();
+  if (voiceLab && captureId === undefined) return;
   const requested = epoch;
   try {
-    return await startListening(requested, automatic === true);
+    const session = await startListening(requested, automatic === true);
+    if (!voiceLab) return session;
+    if (!session) return;
+    if (!voiceLab.ready(captureId, session.rate)) {
+      if (requested === epoch) stop();
+      return;
+    }
+    return { ...session, captureId };
   } catch (error) {
     if (requested === epoch) stop(error.message);
+  } finally {
+    if (voiceLab?.generation === captureId && voiceLab?.state === "starting")
+      voiceLab.stop();
   }
 });
 async function startListening(requested, automatic) {

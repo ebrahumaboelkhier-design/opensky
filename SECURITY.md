@@ -374,3 +374,12 @@ heuristic, which cannot recognize every secret. Do not request review with
 sensitive material on screen. The app does not save this review as a new
 chat turn. Provider retention policies still apply. Stop cannot retract
 data already sent. Review cannot approve or dispatch desktop input.
+
+### Voice session diagnostics
+
+--voice-session-lab logs state, local generation and elapsed clock readings
+only. It neither arms a background microphone nor grants recording or screen
+permissions. The bar tags ordinary microphone blocks and track failures with
+the generation returned at startup. The generation is a freshness check,
+not proof of speaker identity. A local wake indication cannot approve input.
+Omit the switch to disable the lab.

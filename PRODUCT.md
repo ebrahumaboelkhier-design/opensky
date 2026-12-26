@@ -1447,3 +1447,15 @@ Each switch is optional. Remove all three to return to standard behavior.
 - **TASK-8**. Review uses a single inference with a 45-second deadline and no automatic retries. ChatGPT starts a separate ephemeral thread without the desktop function. HTTP clients use a separate request without action tools. Check the result yourself if the model cannot return a structured review.
 
 Use `node --test test/f04.test.js test/task-review.test.js test/subscription.test.js test/typed-command.test.js` for isolated checks and `node scripts/bench-f04.js` for synthetic scheduling timings.
+
+## Voice session lab (F04 R3)
+
+Start with `npm start -- . --voice-session-lab`. This opt-in diagnostic
+mode binds microphone blocks to one capture generation, rejects duplicate
+starts and ignores late blocks and track failures. The main process prints
+state changes with a generation and monotonic timestamp. Active means the
+host accepted the session. Only incoming PCM proves the mic is delivering.
+The ordinary mic button, Stop and permission checks still apply. No keyword
+model is included. Waiting for a name is only exercised by synthetic tests.
+
+See [voice-session.js](app/voice-session.js) and [tests](test/voice-session.test.js).

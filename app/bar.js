@@ -422,7 +422,8 @@ async function startVoice(automatic, trialId) {
   stream = mic;
   function audioFailed() {
     if (v !== version) return;
-    sky.send("stop", "microphone");
+    if (session.captureId === undefined) sky.send("stop", "microphone");
+    else sky.send("stop", "microphone", session.captureId);
     // Drop queued audio and release capture before the main process replies.
     reset();
   }
@@ -454,7 +455,8 @@ async function startVoice(automatic, trialId) {
       refresh();
     }
     wave.set(loudness(data));
-    sky.send("audio", data);
+    if (session.captureId === undefined) sky.send("audio", data);
+    else sky.send("audio", data, session.captureId);
   };
   context
     .createMediaStreamSource(stream)

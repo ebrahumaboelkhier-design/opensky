@@ -1267,3 +1267,32 @@ test("pointing at the bar shows Settings without moving the microphone", async (
   get("prompt").oninput();
   assert.equal(bar.style.width, "320px");
 });
+
+test("R3: 30 minutes of silent 20 ms PCM and 100 replies use one worklet", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { submit, processors, sent, ui } = loadBar({
+    invoke: async () => ({ rate: 16000, capture: false }),
+  });
+  await submit();
+  const data = new ArrayBuffer(640);
+  for (let i = 0; i < 90000; i++) {
+    t.mock.timers.tick(20);
+    processors[0].port.onmessage({ data });
+    if (i % 900 === 0) ui("end", { kind: "done", text: "Done" });
+  }
+  assert.equal(processors.length, 1);
+  assert.equal(sent.filter((x) => x[0] === "audio").length, 90000);
+  assert.ok(!sent.some((x) => x[0] === "stop"));
+  t.mock.timers.tick(5000);
+  assert.deepEqual(sent.at(-1), ["stop", "microphone"]);
+});
+test("R3: renderer tags PCM for the negotiated capture only", async () => {
+  const { submit, processors, sent } = loadBar({
+    invoke: async () => ({ rate: 24000, capture: false, captureId: 17 }),
+  });
+  await submit();
+  const data = new ArrayBuffer(960);
+  processors[0].port.onmessage({ data });
+  assert.deepEqual(sent, [["audio", data, 17]]);
+  processors[0].onprocessorerror();
+});
