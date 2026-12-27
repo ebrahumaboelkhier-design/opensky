@@ -1919,6 +1919,7 @@ function watchEscape() {
     });
 }
 function clearOverlay() {
+  flightGate.cancel();
   clearTimeout(clearMarks);
   clearTimeout(pointerTimer);
   if (overlay && !overlay.isDestroyed()) {
@@ -2212,6 +2213,11 @@ const cursor = () =>
 // using their mouse. On Linux it still drives the only one there is. It waits
 // until that rests, and a hand on the mouse during a click takes over.
 const ownPointer = !linux;
+const smoothPointer = ownPointer && process.argv.includes("--smooth-pointer");
+const { PointerFlight } = require("./pointer-flight");
+const flightGate = new PointerFlight();
+if (smoothPointer)
+  ipcMain.on("pointer-arrived", (event, id) => flightGate.arrive(event, id));
 const pointer = new Pointer({
   driver,
   cursor: () =>
@@ -2484,8 +2490,11 @@ function mark(s, center) {
 let pointing = false,
   pointerTimer,
   unseen;
-async function showPointer({ x, y }, point, bounds) {
-  if (!overlay || overlay.isDestroyed()) return;
+async function showPointer({ x, y }, point, bounds, signal) {
+  if (!overlay || overlay.isDestroyed()) {
+    if (smoothPointer) throw Error("Display changed. Ask again.");
+    return;
+  }
   clearTimeout(pointerTimer);
   clearTimeout(clearMarks);
   coverScreen();
@@ -2495,6 +2504,32 @@ async function showPointer({ x, y }, point, bounds) {
   unseen?.show();
   overlay.showInactive();
   const slow = !!config.slow;
+  if (smoothPointer) {
+    const start = pointer.cursor();
+    const handsBefore = guard.hands();
+    try {
+      await flightGate.wait(overlay.webContents, signal, (id) =>
+        sendMark(
+          { action: "pointer", x, y, slow, id },
+          windows && point,
+          bounds,
+        ),
+      );
+      signal.throwIfAborted();
+      const handsAfter = guard.hands();
+      if (
+        !samePlace(start, pointer.cursor()) ||
+        handsAfter.clicks !== handsBefore.clicks ||
+        handsAfter.strokes !== handsBefore.strokes ||
+        driver.pressing?.()
+      )
+        throw Error("Paused · You took control");
+    } catch (error) {
+      if (!flightGate.pending) clearOverlay();
+      throw error;
+    }
+    return;
+  }
   sendMark({ action: "pointer", x, y, slow }, windows && point, bounds);
   await delay(slow ? 720 : 220);
 }
@@ -2990,7 +3025,14 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
     // It arrives while the target is checked, and before any question.
     const p =
       s.x != null && (a === "move" || pointerInput) && gridPoint(bounds, s);
-    const shown = ownPointer && p ? showPointer(s, p, bounds) : null;
+    const shown = ownPointer && p ? showPointer(s, p, bounds, signal) : null;
+    // guard.before can itself press a native control. Wait before either path.
+    if (smoothPointer && shown) {
+      await shown;
+      await check();
+      signal.throwIfAborted();
+      checkDisplay();
+    }
     const before = localOnly
       ? {}
       : await guard.before(s, check, {
@@ -3224,6 +3266,7 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
           before.verify ?? check,
           send,
           windows && a === "scroll" ? wheelRest : undefined,
+          smoothPointer,
         );
         arrived = true;
       } else {

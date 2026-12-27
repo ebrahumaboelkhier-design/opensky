@@ -4,6 +4,7 @@ const { execFileSync } = require("node:child_process");
 const cases = require("./r10-cases.json");
 const switches = [
   "--r10-test",
+  "--smooth-pointer",
   "--workspace-memory",
   "--parallel-tasks",
   "--early-actions",

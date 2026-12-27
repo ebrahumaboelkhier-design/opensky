@@ -25,6 +25,10 @@ jobs:
       - run: npm run check
       - name: R10 isolated profile and update suppression
         run: xvfb-run -a node scripts/start.js scripts/smoke-r10.js --r10-test
+      - name: R10B visual arrival, cancellation and reduced motion
+        run: |
+          xvfb-run -a node scripts/start.js scripts/smoke-pointer.js
+          xvfb-run -a node scripts/start.js scripts/smoke-pointer.js --force-prefers-reduced-motion
       - name: Workspace chats with temporary data
         run: xvfb-run -a node scripts/start.js scripts/smoke-chats.js
       - name: Default desktop without fork switches

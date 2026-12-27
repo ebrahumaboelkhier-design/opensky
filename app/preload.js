@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("sky", {
   send: (name, ...args) => {
     if (
       [
+        "pointer-arrived",
         "effort-menu",
         "resize",
         "stop",
