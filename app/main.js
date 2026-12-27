@@ -302,11 +302,21 @@ function manageWake(input) {
     "Type /wake-name followed by a name. Test it before /wake-save.",
   );
 }
+const voiceTrace =
+  r10Profile && process.argv.includes("--r10-voice-trace")
+    ? new (require("./voice-trace").VoiceTrace)()
+    : null;
 const voiceLab =
   handsMode || process.argv.includes("--voice-session-lab")
     ? new (require("./voice-session").VoiceSession)({
-        onEvent: ({ state, generation, at }) =>
-          console.info("Voice session", state, generation, at),
+        onEvent: ({ state, generation, at }) => {
+          voiceTrace?.record(
+            state === "off" ? generation - 1 : generation,
+            "mic",
+            state,
+          );
+          console.info("Voice session", state, generation, at);
+        },
       })
     : null;
 const earlyActions = process.argv.includes("--early-actions");
@@ -2100,6 +2110,8 @@ function cancel({ keepWarm = true } = {}) {
   if (!numbers.active) clearOverlay();
 }
 function stop(message = "") {
+  const capture = voiceLab?.state !== "off" ? voiceLab?.generation : undefined;
+  if (capture !== undefined) voiceTrace?.record(capture, "controls", "stop");
   startingHands?.abort();
   startingHands = null;
   hands?.close();
@@ -2115,6 +2127,11 @@ function stop(message = "") {
   clearTimeout(idleTimer);
   clearTimeout(escapeTimer);
   cancel({ keepWarm: false });
+  if (capture !== undefined && voiceTrace) {
+    voiceTrace.record(capture, "controls", "blocked");
+    const rows = voiceTrace.snapshot().filter((row) => row.session === capture);
+    setImmediate(() => console.info("R10C", JSON.stringify(rows)));
+  }
   sharing.end();
   pictures = [];
   left = { pictures };
@@ -4077,10 +4094,12 @@ async function startHands(token) {
   detach();
   voice = true;
   wakeTrial = undefined;
+  const capture = voiceLab.generation;
   hands = new (require("./hands-free").HandsFree)(
     {
       label,
       testing,
+      mark: (source, event) => voiceTrace?.record(capture, source, event),
       current: () => target === destination(),
       testResult: (matched) => {
         stop();
@@ -4970,6 +4989,7 @@ ipcMain.on("next", (event, act, updateRequest) => {
     if (act === "voice-stall" && updateRequest !== voiceLab?.generation) return;
     hands.clear();
     if (act === "voice-stall") {
+      voiceTrace?.record(voiceLab.generation, "mic", "stall");
       if (!reviewing()) hands.sleep();
       else stop();
     } else hands.editing = act === "voice-edit";
@@ -5343,11 +5363,14 @@ if (
 else
   app.whenReady().then(() => {
     if (handsMode) {
-      const suspend = () => {
-        if (hands || voiceLab.state !== "off") stop();
-      };
-      powerMonitor.on("lock-screen", suspend);
-      powerMonitor.on("suspend", suspend);
+      require("./voice-trace").watchVoicePower(
+        powerMonitor,
+        () => hands || startingHands || voiceLab.state !== "off",
+        () => {
+          voiceTrace?.record(voiceLab.generation, "system", "suspend");
+          stop();
+        },
+      );
     }
     startedAtLogin = !r10Profile && login.launchedAtLogin();
     if (!waylandOnly && !r10Profile) login.repair();

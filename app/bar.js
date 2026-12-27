@@ -437,7 +437,7 @@ async function startVoice(automatic, trialId) {
   show("listening");
   return attachMicrophone(session, v);
 }
-async function attachMicrophone(session, v, deviceId) {
+async function attachMicrophone(session, v, deviceId, expectedGroup) {
   const mic = await navigator.mediaDevices.getUserMedia({
     audio: {
       channelCount: 1,
@@ -465,6 +465,7 @@ async function attachMicrophone(session, v, deviceId) {
   track.onended = audioFailed;
   const pinned = session.hands && track.getSettings?.().deviceId;
   const group = session.hands && track.getSettings?.().groupId;
+  if (expectedGroup && group !== expectedGroup) return audioFailed();
   let mutedSince = null;
   function checkDevice() {
     if (v !== version || !pinned || retired) return;
@@ -473,12 +474,24 @@ async function attachMicrophone(session, v, deviceId) {
       audioFailed();
   }
   let retired = false;
-  if (pinned && navigator.mediaDevices.addEventListener) {
+  if (session.hands && navigator.mediaDevices.addEventListener) {
     deviceWatch?.abort();
     deviceWatch = new AbortController();
-    navigator.mediaDevices.addEventListener("devicechange", checkDevice, {
-      signal: deviceWatch.signal,
-    });
+    navigator.mediaDevices.addEventListener(
+      "devicechange",
+      () => {
+        if (retired || v !== version) return;
+        if (
+          !pinned ||
+          (["default", "communications"].includes(pinned) && !group)
+        )
+          return audioFailed();
+        checkDevice();
+      },
+      {
+        signal: deviceWatch.signal,
+      },
+    );
   }
   async function restore() {
     const id = track.getSettings?.().deviceId;
@@ -505,7 +518,7 @@ async function attachMicrophone(session, v, deviceId) {
       await context.close();
       if (v !== version) return;
       audioReady = false;
-      await attachMicrophone(session, v, id);
+      await attachMicrophone(session, v, id, group);
       if (v === version) show("listening");
     } catch {
       audioFailed();
@@ -560,7 +573,9 @@ async function attachMicrophone(session, v, deviceId) {
   processor.port.onmessage = ({ data }) => {
     if (retired || !voice || v !== version) return;
     if (data?.byteLength !== rate / 25) return audioFailed();
-    if (pinned && track.readyState === "ended") return audioFailed();
+    if (session.hands && track.readyState === "ended") return audioFailed();
+    if (pinned) checkDevice();
+    if (retired || v !== version) return;
     if (session.hands && track.muted) track.onmute();
     if (mutedSince !== null) return;
     lastBlock = performance.now();

@@ -38,4 +38,5 @@ jobs:
         run: |
           xvfb-run -a node scripts/start.js scripts/bench-f02.js
           node scripts/bench-f04.js
+          node scripts/bench-r10c.js
           node scripts/bench-vault.js

@@ -59,6 +59,9 @@ class HandsFree {
     this.once = mode === "once";
     this.armed = mode !== "continuous";
   }
+  mark(source, event) {
+    this.host.mark?.(source, event);
+  }
   clear() {
     this.audioEligible = false;
     this.overflow = false;
@@ -71,7 +74,7 @@ class HandsFree {
   }
   close() {
     this.closed = true;
-    this.echo.reference = "";
+    this.echo.reset();
     this.probe = null;
     this.retryAbort?.abort();
     this.clear();
@@ -120,11 +123,15 @@ class HandsFree {
     void this.hear(clip);
   }
   async hear(clip) {
+    if (this.closed) return;
+    this.mark("mic", "clip");
     const rev = this.revision;
     const controller = (this.pending = new AbortController());
     try {
       const text = await this.host.recognize(clip.parts, controller.signal);
-      if (this.closed || rev !== this.revision) return;
+      if (this.closed || rev !== this.revision)
+        return this.mark("recognizer", "discard");
+      this.mark("recognizer", "recognized");
       this.accept(text, clip.eligible ? clip.parts : null);
     } catch (error) {
       if (!this.closed && rev === this.revision) {
@@ -157,6 +164,7 @@ class HandsFree {
     )
       return;
     this.armed = false;
+    this.mark("controls", "wake");
     // An overlapping utterance may still be transcribed locally, never uploaded.
     if (!this.loud) this.parts = [];
     this.audioEligible = false;
@@ -166,32 +174,37 @@ class HandsFree {
     if (this.closed) return;
     if (this.host.current && !this.host.current()) return this.host.stop();
     const action = parse(text, this.armed, this.host.stopWord, this.label);
+    if (action?.kind === "stop") {
+      this.mark("recognizer", "stop");
+      return this.host.stop();
+    }
     if (this.host.testing) {
-      if (action?.kind === "stop") return this.host.stop();
       return this.host.testResult(action?.kind === "wake");
     }
     if (!action) return;
-    if (action.kind === "stop") return this.host.stop();
+
+    if (this.editing || this.host.blocked()) return;
     if (
-      this.editing ||
-      this.host.blocked() ||
-      ((action.kind === "command" || action.kind === "wake") &&
-        this.echo.matches(text))
+      (action.kind === "command" || action.kind === "wake") &&
+      this.echo.matches(text)
     )
-      return;
+      return this.mark("recognizer", "echo");
     if (action.kind === "standby") return this.sleep();
     if (this.recovering) return;
     if (action.kind === "pause" || action.correct) {
       this.clear();
+      this.mark("recognizer", "interrupt");
       this.host.interrupt();
       if (!action.text) return;
     }
     if (this.armed) this.activate();
-    if (!this.armed && action.kind === "command")
+    if (!this.closed && !this.armed && action.kind === "command") {
+      this.mark("recognizer", "command");
       this.host.command(
         action.text,
         action.named || action.correct ? null : parts,
       );
+    }
   }
   sleep() {
     this.probe = null;
@@ -217,6 +230,7 @@ class HandsFree {
     this.recovering = kind;
     this.clear();
     if (!speech) this.host.detach();
+    this.mark(speech ? "recognizer" : "provider", "offline");
     this.host.offline(kind);
     const attempt = async (n) => {
       if (this.closed || !this.recovering || token !== this.recovery) return;
@@ -230,6 +244,7 @@ class HandsFree {
         if (this.host.current && !this.host.current()) return this.host.stop();
         this.recovering = false;
         this.clear();
+        this.mark(speech ? "recognizer" : "provider", "ready");
         this.host.indicate(this.armed);
       } catch (e) {
         if (this.closed || token !== this.recovery || !this.recovering) return;
@@ -252,19 +267,22 @@ class HandsFree {
                 30000,
                 Math.round(500 * 2 ** n * (1 + Math.random() * 0.4)),
               );
-        this.probe = () => {
-          clearTimeout(this.timer);
-          void attempt(n + 1);
-        };
-        this.timer = setTimeout(this.probe, delay);
+        schedule(n + 1, delay);
       }
     };
     const token = (this.recovery = {});
-    this.probe = () => {
-      clearTimeout(this.timer);
-      void attempt(1);
+    const schedule = (n, ms) => {
+      const once = () => {
+        if (this.probe !== once || this.recovery !== token || this.closed)
+          return;
+        this.probe = null;
+        clearTimeout(this.timer);
+        void attempt(n);
+      };
+      this.probe = once;
+      this.timer = setTimeout(once, ms);
     };
-    this.timer = setTimeout(this.probe, 500);
+    schedule(1, 500);
   }
 }
 module.exports = { HandsFree, parse, transient };

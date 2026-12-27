@@ -26,7 +26,20 @@ function wakeName(value, stop) {
   return label;
 }
 function prefix(line, label) {
-  if (!label) return line.match(builtin)?.[0];
+  if (!label) {
+    const direct = line.match(builtin)?.[0];
+    if (direct || !/[\u064b-\u065fـ]/u.test(line)) return direct;
+    // Map only the matched prefix back to original offsets.
+    const hit = line.replace(/[\u064b-\u065fـ]/gu, "").match(builtin)?.[0];
+    if (!hit) return;
+    let i = 0,
+      n = 0;
+    while (i < line.length && n < hit.length) {
+      if (!/[\u064b-\u065fـ]/u.test(line[i])) n++;
+      i++;
+    }
+    return line.slice(0, i);
+  }
   const words = fold(label).split(" ");
   const chunks = line.split(separator);
   for (const start of [0, 1]) {
@@ -49,20 +62,50 @@ class EchoGuard {
   constructor(now = () => performance.now()) {
     this.now = now;
   }
+  recent = [];
+  reset() {
+    clearTimeout(this.expiry);
+    this.recent.length = 0;
+  }
+  expire() {
+    clearTimeout(this.expiry);
+    const now = this.now();
+    this.recent = this.recent.filter((r) => r.until > now);
+    if (this.recent.length) {
+      const next = Math.min(...this.recent.map((r) => r.until));
+      this.expiry = setTimeout(
+        () => this.expire(),
+        Math.max(1, Math.ceil(next - now)),
+      );
+      this.expiry.unref?.();
+    }
+  }
   remember(reply) {
-    this.reference = fold(reply.slice(0, 512))
-      .split(separator)
-      .filter(Boolean)
-      .join(" ");
-    this.until = this.now() + 3500;
+    const now = this.now();
+    this.recent = this.recent.filter((r) => r.until > now).slice(-2);
+    // Keep both ends of oversized replies; never retain unbounded output.
+    const excerpts =
+      reply.length > 4096
+        ? [reply.slice(0, 2048), reply.slice(-2048)]
+        : [reply];
+    const until = now + Math.min(30000, Math.max(3500, reply.length * 65));
+    this.recent.push({
+      until,
+      keys: excerpts.map(
+        (s) => " " + fold(s).split(separator).filter(Boolean).join(" ") + " ",
+      ),
+    });
+    this.expire();
   }
   matches(line) {
-    if (!this.reference || this.now() >= this.until) {
-      this.reference = "";
-      return false;
-    }
+    const now = this.now();
+    this.recent = this.recent.filter((r) => r.until > now);
+    if (!this.recent.length) return false;
     const key = fold(line).split(separator).filter(Boolean).join(" ");
-    return key && (" " + this.reference + " ").includes(" " + key + " ");
+    return (
+      !!key &&
+      this.recent.some((r) => r.keys.some((k) => k.includes(" " + key + " ")))
+    );
   }
 }
 module.exports = { wakeName, prefix, EchoGuard };
