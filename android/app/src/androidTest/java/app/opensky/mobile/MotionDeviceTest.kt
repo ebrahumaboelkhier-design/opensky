@@ -14,6 +14,46 @@ class MotionDeviceTest {
     @Test fun flights() {
         ActivityScenario.launch(ControlsFixture::class.java).use { scenario ->
             lateinit var view:SkyPointer
+            val baseline=mutableListOf<Long>()
+            lateinit var outline:android.view.View
+            val ready=CountDownLatch(1)
+            scenario.onActivity { activity ->
+                outline=android.view.View(activity).apply {
+                    background=android.graphics.drawable.GradientDrawable().apply {
+                        setStroke(6,android.graphics.Color.CYAN)
+                    }
+                }
+                activity.setContentView(outline,android.view.ViewGroup.LayoutParams(30,30))
+                outline.post { ready.countDown() }
+            }
+            assertTrue(ready.await(5,TimeUnit.SECONDS))
+            // A02-style static outline, same fixture, next frame after draw.
+            repeat(30) { i ->
+                val drawn=CountDownLatch(1)
+                scenario.onActivity {
+                    val root=outline.parent as android.view.View
+                    val start=SystemClock.elapsedRealtimeNanos()
+                    val listener=object:android.view.ViewTreeObserver.OnDrawListener {
+                        var sent=false
+                        override fun onDraw(){
+                            if(sent)return
+                            sent=true
+                            outline.postOnAnimation {
+                                outline.viewTreeObserver.removeOnDrawListener(this)
+                                baseline.add((SystemClock.elapsedRealtimeNanos()-start)/1000000)
+                                drawn.countDown()
+                            }
+                        }
+                    }
+                    outline.viewTreeObserver.addOnDrawListener(listener)
+                    outline.x=root.width*(if(i%2==0) .25f else .75f)-15
+                    outline.y=root.height*(if(i%3==0) 1f else 2f)/3-15
+                    outline.invalidate()
+                }
+                assertTrue(drawn.await(5,TimeUnit.SECONDS))
+            }
+            baseline.sort()
+            Log.i("A03Stats","mode=OUTLINE n=30 p50Ms=${baseline[14]} p95Ms=${baseline[28]} maxMs=${baseline.last()}")
             val laidOut=CountDownLatch(1)
             scenario.onActivity { activity ->
                 view=SkyPointer(activity)
@@ -50,11 +90,15 @@ class MotionDeviceTest {
             for(mode in Speed.entries) {
                 val samples=mutableListOf<Long>()
                 var late=0
+                var intervals=0
+                var drawNs=0L
                 repeat(30) { i ->
                     val done=CountDownLatch(1)
                     scenario.onActivity {
                         view.fly(target(i),mode,{failed.incrementAndGet();done.countDown()}) { ms,dropped ->
-                            samples.add(ms);late+=dropped;done.countDown()
+                            samples.add(ms);late+=dropped
+                            intervals+=view.intervals;drawNs+=view.drawSpanNs
+                            done.countDown()
                         }
                     }
                     assertTrue(done.await(5,TimeUnit.SECONDS))
@@ -62,7 +106,7 @@ class MotionDeviceTest {
                 }
                 assertEquals(30,samples.size)
                 samples.sort()
-                Log.i("A03Stats","mode=$mode n=30 p50Ms=${samples[14]} p95Ms=${samples[28]} maxMs=${samples.last()} lateIntervals=$late")
+                Log.i("A03Stats","mode=$mode n=30 p50Ms=${samples[14]} p95Ms=${samples[28]} maxMs=${samples.last()} lateIntervals=$late intervals=$intervals drawNs=$drawNs")
             }
             assertEquals(0,stale.get())
         }

@@ -30,6 +30,10 @@ class SkyPointer(context:Context): View(context) {
     private var last=0L
     private var late=0
     private var duration=0
+    var intervals=0
+        private set
+    var drawSpanNs=0L
+        private set
     private var moving=false
     private var receipt:((Long,Int)->Unit)?=null
     private var box=Rect()
@@ -46,7 +50,7 @@ class SkyPointer(context:Context): View(context) {
     fun fly(rect:Rect,mode:Speed,failed:()->Unit,done:(Long,Int)->Unit) {
         clearFlight()
         box=Rect(rect);speed=mode;invalid=failed;receipt=done
-        moving=true;initialized=false;last=0;late=0
+        moving=true;initialized=false;last=0;late=0;intervals=0;drawSpanNs=0
         started=SystemClock.elapsedRealtimeNanos()
         postInvalidateOnAnimation()
     }
@@ -72,6 +76,7 @@ class SkyPointer(context:Context): View(context) {
             post { if(id==serial) invalid?.invoke() };return
         }
         val progress=if(duration==0) 1f else ((now-started)/1e6f/duration).coerceIn(0f,1f)
+        if(last>0){intervals++;drawSpanNs+=now-last}
         if(last>0 && now-last>1_500_000_000.0/(display?.refreshRate?.takeIf { it>0 } ?: 60f)) late++
         last=now
         val p=arc(origin,end,progress)
@@ -83,7 +88,7 @@ class SkyPointer(context:Context): View(context) {
         if(progress>=1f) c.drawCircle(x,y,10*d,pen)
         c.save()
         c.translate(x,y)
-        c.scale(if(x>width/2f) -1f else 1f,if(y>height/2f) -1f else 1f)
+        c.scale(if(end.x>width-22*d) -1f else 1f,if(end.y>height-25*d) -1f else 1f)
         pen.style=Paint.Style.FILL;pen.color=0x55000000
         c.translate(0f,2*d);c.drawPath(arrow,pen);c.translate(0f,-2*d)
         pen.color=Color.rgb(41,176,255);c.drawPath(arrow,pen)

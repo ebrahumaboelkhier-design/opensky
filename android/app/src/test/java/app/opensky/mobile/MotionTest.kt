@@ -10,6 +10,10 @@ class MotionTest {
         val first=gate.start(key)
         gate.cancel()
         assertFalse(gate.arrive(first,key))
+        val late=gate.start(key)
+        assertTrue(gate.arrive(late,key))
+        gate.cancel()
+        assertFalse(gate.take(late,key))
         val second=gate.start(key)
         val third=gate.start(key.copy(window=9))
         assertFalse(gate.arrive(second,key))
@@ -40,6 +44,7 @@ class MotionTest {
         assertFalse(gate.arrive(id,key))
         val next=gate.start(key)
         assertTrue(gate.arrive(next,key))
+        assertFalse(gate.take(id,key))
         assertTrue(gate.take(next,key))
         assertFalse(gate.take(next,key))
     }

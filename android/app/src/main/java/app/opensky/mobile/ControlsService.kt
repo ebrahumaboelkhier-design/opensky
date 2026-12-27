@@ -47,6 +47,15 @@ class ControlsService : AccessibilityService() {
     private var selected:Target?=null
     private var pending:Target?=null
     private var generation=0
+    private val screenOff=object:android.content.BroadcastReceiver(){
+        override fun onReceive(context:android.content.Context,intent:android.content.Intent) {
+            if(intent.action==android.content.Intent.ACTION_SCREEN_OFF) stop()
+        }
+    }
+    override fun onCreate(){
+        super.onCreate()
+        registerReceiver(screenOff,android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF))
+    }
     override fun onServiceConnected(){ current=this }
     override fun onUnbind(intent:android.content.Intent):Boolean {
         stop()
@@ -54,7 +63,7 @@ class ControlsService : AccessibilityService() {
         return super.onUnbind(intent)
     }
     override fun onInterrupt()=stop()
-    override fun onDestroy(){ stop(); if(current===this) current=null; super.onDestroy() }
+    override fun onDestroy(){ unregisterReceiver(screenOff);stop(); if(current===this) current=null; super.onDestroy() }
     override fun onConfigurationChanged(c:Configuration){super.onConfigurationChanged(c);stop()}
     private fun unlocked() = !getSystemService(KeyguardManager::class.java).isKeyguardLocked &&
         getSystemService(PowerManager::class.java).isInteractive
@@ -117,12 +126,13 @@ class ControlsService : AccessibilityService() {
                             softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                         })
                         border=mark
+                        val startedAt=SystemClock.elapsedRealtime()
                         val timeout=Runnable { if(id==generation && token==flight) stop() }
                         timer.postDelayed(timeout,1800)
                         mark.fly(Rect(l,t,r,b),speed,{ if(id==generation && token==flight) stop() }) { _,_ ->
                             if(id==generation && token==flight) {
                                 timer.removeCallbacks(timeout)
-                                if(journey.arrive(token,key) && runCatching { valid(pkg,step,target) }.getOrDefault(false)) {
+                                if(SystemClock.elapsedRealtime()-startedAt<1800 && journey.arrive(token,key) && runCatching { valid(pkg,step,target) }.getOrDefault(false)) {
                                     text="تأكيد · ${step.describe()}"
                                     isEnabled=true
                                 } else finish("الهدف اتغير. تم الإلغاء.")

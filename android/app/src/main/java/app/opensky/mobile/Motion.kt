@@ -40,7 +40,8 @@ class Journey {
         return true
     }
     fun take(id:Long,target:Match):Boolean {
-        val valid=serial==id && landed && destination==target
+        if(serial!=id) return false
+        val valid=landed && destination==target
         destination=null
         landed=false
         return valid
