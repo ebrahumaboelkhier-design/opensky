@@ -102,7 +102,10 @@ test("Windows preview keeps Office isolation and bundles the existing native eng
   assert.equal(options.nsis.perMachine, false);
   assert.equal(options.nsis.deleteAppDataOnUninstall, false);
   assert.deepEqual(
-    options.win.extraResources.map((item) => item.to),
+    [
+      ...require("../package.json").build.win.extraResources,
+      ...(options.win.extraResources || []),
+    ].map((item) => item.to),
     ["whisper", "llama", "controls"],
   );
   assert.doesNotMatch(JSON.stringify(options), /saadkamal|Monstar Lab/);

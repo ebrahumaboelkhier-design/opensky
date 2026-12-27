@@ -29,16 +29,36 @@ jobs:
           cache: npm
       - run: node scripts/check-lockfile.js
       - run: npm ci --ignore-scripts --no-audit
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      - id: native
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: |
             vendor/whisper/win-x64
             vendor/llama/win-x64
           key: office-native-x64-v1-${{ hashFiles('scripts/native-build.js','scripts/llama.js','scripts/whisper.js','app/whisper.js','packaging/servers/**') }}
       - run: npm run servers
+      - if: steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            vendor/whisper/win-x64
+            vendor/llama/win-x64
+          key: ${{ steps.native.outputs.cache-primary-key }}
       - run: node scripts/office-windows.js "$env:GITHUB_RUN_NUMBER"
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Verify the installed Office executable on the disposable runner
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP "OfficeTrial"
+          $setup = (Resolve-Path "dist-office/OpenSky-Office-Setup.exe").Path
+          $install = Start-Process -FilePath $setup -ArgumentList "/S /D=$target" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exited $($install.ExitCode)" }
+          $exe = Join-Path $target "OpenSky Office.exe"
+          if (!(Test-Path -LiteralPath $exe)) { throw "Office executable missing" }
+          $smoke = Start-Process -FilePath $exe -ArgumentList "--r10-test --stop" -PassThru
+          if (!$smoke.WaitForExit(30000) -or $smoke.ExitCode -ne 0) { throw "Office smoke failed" }
+          Write-Host "Windows installation verified"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: office-windows

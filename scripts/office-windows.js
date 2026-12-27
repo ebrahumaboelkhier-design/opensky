@@ -12,7 +12,8 @@ function windowsConfig(number) {
   delete options.linux;
   options.extraMetadata.version = source.version + "-office." + number;
   options.win = {
-    ...source.build.win,
+    // electron-builder merges the on-disk win.extraResources array. Adding
+    // copies of its objects schedules competing writes to the same files.
     target: ["nsis"],
     signAndEditExecutable: true,
   };
@@ -20,6 +21,7 @@ function windowsConfig(number) {
     ...source.build.nsis,
     artifactName: "OpenSky-Office-Setup.exe",
     deleteAppDataOnUninstall: false,
+    runAfterFinish: false,
   };
   options.toolsets = source.build.toolsets;
   return options;
@@ -72,5 +74,5 @@ module.exports = { windowsConfig };
 if (require.main === module)
   main().catch((e) => {
     console.error(e);
-    process.exitCode = 1;
+    process.exit(1);
   });
