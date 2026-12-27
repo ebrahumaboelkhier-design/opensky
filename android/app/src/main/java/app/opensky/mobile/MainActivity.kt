@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    override fun onStart() { super.onStart(); ControlsService.current?.stop() }
     private var refresh by mutableIntStateOf(0)
     override fun onResume() { super.onResume(); refresh++ }
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
     private fun Phone(version: Int) {
         var apps by remember { mutableStateOf<List<Entry>?>(null) }
         var draft by remember { mutableStateOf("") }
+        var disclosure by remember { mutableStateOf(false) }
         var picker by remember { mutableStateOf(false) }
         var editing by remember { mutableStateOf<Entry?>(null) }
         var choices by remember { mutableStateOf(emptyList<Entry>()) }
@@ -66,18 +68,24 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(version) {
             apps = withContext(Dispatchers.IO) { catalog() }
         }
-        fun launch(entry: Entry) {
+        fun launch(entry: Entry, step: Step?=null) {
             choices = emptyList()
             val target = ComponentName.unflattenFromString(entry.id) ?: return
+            if(step!=null && ControlsService.current?.arm(target.packageName,step)!=true) {
+                say("التطبيق غير مدعوم أو الخدمة غير مفعّلة")
+                return
+            }
             try {
                 startActivity(Intent.makeMainActivity(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 say("طلبت فتح ${entry.label}")
             } catch (_: RuntimeException) {
+                ControlsService.current?.stop()
                 say("تعذر فتح التطبيق. راجع تثبيته وصلاحياته.")
                 refresh++
             }
         }
         fun stop() {
+            ControlsService.current?.stop()
             listening=false
             choices=emptyList()
             draft=""
@@ -87,13 +95,21 @@ class MainActivity : ComponentActivity() {
             val text=draft.trim()
             val list=apps ?: return
             if(text.isEmpty() || listening) return
-            say(text,true)
+            val parts=text.split(Regex(" +(?:ثم|then) +",RegexOption.IGNORE_CASE))
+            val step=parts.getOrNull(1)?.let(::stepOf)
+            if(parts.size>1 && (parts.size!=2 || step==null)){
+                choices=emptyList()
+                say("خطوة واحدة فقط. جرّب افتح الملفات ثم انزل")
+                return
+            }
+            if(step!=null && ControlsService.current==null) {disclosure=true;return}
+            say(if(step?.action==Action.DRAFT) "مسودة محلية" else text,true)
             draft=""
             choices=emptyList()
-            val result=commands.parse(text,list)
+            val result=commands.parse(parts.first(),list)
             when(result.status) {
-                Status.OPEN -> launch(result.matches.single())
-                Status.CHOOSE -> {choices=result.matches; say("أي تطبيق تقصد؟")}
+                Status.OPEN -> launch(result.matches.single(),step)
+                Status.CHOOSE -> if(step!=null) say("اختر اسمًا مختصرًا فريدًا للتطبيق أولا") else {choices=result.matches; say("أي تطبيق تقصد؟")}
                 Status.MISSING -> say("مش لاقي التطبيق. اختار اسمه من قائمة التطبيقات.")
                 Status.STOP -> stop()
                 Status.UNKNOWN -> say("جرّب «افتح الحاسبة» أو «وقف»")
@@ -119,7 +135,10 @@ class MainActivity : ComponentActivity() {
                     FilterChip(true,{},label={Text("هاتفي")})
                     FilterChip(false,{},enabled=false,label={Text("الكمبيوتر · لاحقًا")})
                 }
+                Row {
+                TextButton(onClick={disclosure=true}){ Text("تحكم") }
                 TextButton(onClick={picker=true},enabled=apps!=null){ Text("التطبيقات والأسماء المختصرة") }
+                }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(),reverseLayout=true,verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     items(messages.asReversed()) { (user,msg) ->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user) Arrangement.Start else Arrangement.End) {
@@ -150,6 +169,15 @@ class MainActivity : ComponentActivity() {
                 Text("خدمة صوت النظام قد تستخدم الإنترنت. للإلغاء اضغط رجوع.",fontSize=12.sp)
             }
         }
+        if(disclosure) AlertDialog(onDismissRequest={disclosure=false},
+            title={Text("تحكم اختياري في تطبيق واحد")},
+            text={Text("جرّب افتح الملفات ثم انزل، أو افتح الملفات ثم اضغط بحث. الخدمة تقدر تشوف عناصر الشاشة وتنفذ إجراء. عند طلب التحديد تفحص عناصر التطبيق المختار محليًا دون حفظها. راجع الإطار قبل التأكيد. الإيقاف يلغي الطلب المعلق. لتفعيل الخدمة أو تعطيلها افتح إعدادات تسهيل الاستخدام. لا تدخل أسرارًا أو بيانات دفع.")},
+            confirmButton={TextButton(onClick={
+                disclosure=false
+                runCatching {startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))}
+                    .onFailure {say("افتح تسهيل الاستخدام من إعدادات الهاتف")}
+            }){Text("إعدادات الخدمة")}},
+            dismissButton={TextButton(onClick={disclosure=false}){Text("رجوع")}})
         if(picker || choices.isNotEmpty()) {
             val choosing=choices.isNotEmpty()
             fun dismiss() { picker=false;choices=emptyList() }
