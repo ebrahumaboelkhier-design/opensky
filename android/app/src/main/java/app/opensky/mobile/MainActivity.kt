@@ -1,0 +1,183 @@
+package app.opensky.mobile
+
+import android.app.Activity
+import android.content.ComponentName
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognizerIntent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    private var refresh by mutableIntStateOf(0)
+    override fun onResume() { super.onResume(); refresh++ }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MaterialTheme(colorScheme = darkColorScheme(
+                    background = Color(0xFF101B36), primary = Color(0xFFAAC8FF),
+                    surface = Color(0xFF182949), onSurface = Color.White
+                )) { Phone(refresh) }
+            }
+        }
+    }
+
+    private val prefs by lazy { getSharedPreferences("aliases", MODE_PRIVATE) }
+    private val commands by lazy { Commands(assets.open("commands.tsv").bufferedReader().use { it.readLines() }) }
+    @Suppress("DEPRECATION")
+    private fun catalog(): List<Entry> =
+        packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0)
+            .filter { it.activityInfo.exported && it.activityInfo.packageName != packageName }
+            .map {
+                val id = ComponentName(it.activityInfo.packageName,it.activityInfo.name).flattenToString()
+                Entry(id,it.loadLabel(packageManager).toString(),prefs.getString(id,"").orEmpty())
+            }.distinctBy { it.id }.sortedBy { it.label }
+
+    @Composable
+    private fun Phone(version: Int) {
+        var apps by remember { mutableStateOf<List<Entry>?>(null) }
+        var draft by remember { mutableStateOf("") }
+        var picker by remember { mutableStateOf(false) }
+        var editing by remember { mutableStateOf<Entry?>(null) }
+        var choices by remember { mutableStateOf(emptyList<Entry>()) }
+        var listening by rememberSaveable { mutableStateOf(false) }
+        val messages = remember { mutableStateListOf<Pair<Boolean,String>>() }
+        fun say(s:String, user:Boolean=false) {
+            messages.add(user to s)
+            if(messages.size>60) messages.removeAt(0)
+        }
+        LaunchedEffect(version) {
+            apps = withContext(Dispatchers.IO) { catalog() }
+        }
+        fun launch(entry: Entry) {
+            choices = emptyList()
+            val target = ComponentName.unflattenFromString(entry.id) ?: return
+            try {
+                startActivity(Intent.makeMainActivity(target))
+                say("طلبت فتح ${entry.label}")
+            } catch (_: RuntimeException) {
+                say("تعذر فتح التطبيق. راجع تثبيته وصلاحياته.")
+                refresh++
+            }
+        }
+        fun stop() {
+            listening=false
+            choices=emptyList()
+            draft=""
+            say("تم إلغاء الطلبات المعلقة")
+        }
+        fun submit() {
+            val text=draft.trim()
+            val list=apps ?: return
+            if(text.isEmpty() || listening) return
+            say(text,true)
+            draft=""
+            choices=emptyList()
+            val result=commands.parse(text,list)
+            when(result.status) {
+                Status.OPEN -> launch(result.matches.single())
+                Status.CHOOSE -> {choices=result.matches; say("أي تطبيق تقصد؟")}
+                Status.MISSING -> say("مش لاقي التطبيق. اختار اسمه من قائمة التطبيقات.")
+                Status.STOP -> stop()
+                Status.UNKNOWN -> say("جرّب «افتح الحاسبة» أو «وقف»")
+            }
+        }
+        val speech=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { response ->
+            if(listening) {
+                listening=false
+                val words=response.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+                if(response.resultCode==Activity.RESULT_OK && !words.isNullOrBlank()) {
+                    draft=words.take(160)
+                    say("راجع الكلام واضغط تنفيذ")
+                } else say("لم يصل أمر صوتي. تقدر تكتب هنا.")
+            }
+        }
+        Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
+            Column(Modifier.safeDrawingPadding().imePadding().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Text("OpenSky",Modifier.weight(1f),style=MaterialTheme.typography.headlineMedium)
+                    TextButton(onClick={stop()}) { Text("إيقاف",color=Color(0xFFFFB4AC)) }
+                }
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    FilterChip(true,{},label={Text("هاتفي")})
+                    FilterChip(false,{},enabled=false,label={Text("الكمبيوتر · لاحقًا")})
+                }
+                TextButton(onClick={picker=true},enabled=apps!=null){ Text("التطبيقات والأسماء المختصرة") }
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(),reverseLayout=true,verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    items(messages.asReversed()) { (user,msg) ->
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user) Arrangement.Start else Arrangement.End) {
+                            Surface(shape=RoundedCornerShape(16.dp),color=if(user) Color(0xFF254F91) else Color(0xFF203358)) {
+                                Text(msg,Modifier.padding(14.dp))
+                            }
+                        }
+                    }
+                    item { Text("اكتب «افتح الحاسبة» أو اختار اسم تطبيق. المحادثة مؤقتة.",color=Color(0xFFB4CEFA)) }
+                }
+                OutlinedTextField(draft,{draft=it.take(160); choices=emptyList()},Modifier.fillMaxWidth(),placeholder={Text("اكتب أمرًا")},maxLines=2)
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Button(onClick={submit()},enabled=apps!=null && draft.isNotBlank() && !listening){Text("تنفيذ")}
+                    OutlinedButton(enabled=!listening,onClick={
+                        choices=emptyList()
+                        listening=true
+                        try {
+                            speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ar-EG")
+                                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true))
+                        } catch (_: RuntimeException) {
+                            listening=false
+                            say("خدمة الصوت غير متاحة. استخدم الكتابة.")
+                        }
+                    }) { Text("اضغط وتكلّم") }
+                }
+                Text("خدمة صوت النظام قد تستخدم الإنترنت. للإلغاء اضغط رجوع.",fontSize=12.sp)
+            }
+        }
+        if(picker || choices.isNotEmpty()) {
+            val choosing=choices.isNotEmpty()
+            fun dismiss() { picker=false;choices=emptyList() }
+            AlertDialog(onDismissRequest={dismiss()},title={Text(if(choosing)"اختار التطبيق" else "اختار تطبيقًا لتسميته")},
+                text={
+                    LazyColumn(Modifier.heightIn(max=370.dp)) {
+                        items(if(choosing) choices else apps.orEmpty()) { entry ->
+                            Column(Modifier.fillMaxWidth().clickable {
+                                dismiss()
+                                if(choosing) launch(entry) else editing=entry
+                            }.padding(10.dp)){
+                                Text(entry.label+"  "+entry.alias)
+                                Text(entry.id.substringBefore('/'),fontSize=12.sp)
+                            }
+                        }
+                    }
+                }, confirmButton={TextButton(onClick={dismiss()}){Text("إلغاء")}})
+        }
+        editing?.let { e ->
+            var alias by remember(e.id){mutableStateOf(e.alias)}
+            AlertDialog(onDismissRequest={editing=null},title={Text(e.label)},
+                text={OutlinedTextField(alias,{alias=it.take(48)},label={Text("اسم عربي أو إنجليزي")},singleLine=true)},
+                confirmButton={TextButton(onClick={
+                    prefs.edit().putString(e.id,alias.trim()).apply()
+                    apps=apps?.map{if(it.id==e.id) it.copy(alias=alias.trim()) else it}
+                    editing=null
+                    refresh++
+                }){Text("حفظ")}},
+                dismissButton={TextButton(onClick={editing=null}){Text("إلغاء")}})
+        }
+    }
+}

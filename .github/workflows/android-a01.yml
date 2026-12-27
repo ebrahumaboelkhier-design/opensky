@@ -1,0 +1,22 @@
+name: Android A01
+on:
+  push:
+    branches: [feature/fast-interaction]
+    paths: ['android/**', 'shared/mobile/**', '.github/workflows/android-a01.yml']
+permissions:
+  contents: read
+jobs:
+  phone:
+    if: github.repository == 'ebrahumaboelkhier-design/opensky'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build, test and exercise a disposable emulator
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          if [ ! -w /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          bash android/ci.sh emulator

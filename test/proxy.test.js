@@ -182,11 +182,33 @@ test(
       });
       assert.equal(await answer.text(), "own", host);
     }
-    await assert.rejects(fetch("http://studio.invalid:1234/v1/models"));
+    // Check routing without a DNS query or sending plaintext outside the fixture.
+    const routes = [];
+    const directOnly = systemProxy({
+      resolve: async () => answer,
+      use: (settings) => {
+        const { https_proxy } = settings;
+        assert.equal(settings.http_proxy, undefined);
+        routes.push(https_proxy);
+        return () => routes.push("direct");
+      },
+    });
+    await directOnly.follow("https://example.test");
+    assert.equal(routes.length, 1);
+    const directRequest = directOnly.fetch(async (url) => {
+      if (new URL(url).protocol === "https:")
+        assert.equal(directOnly.current, null);
+      return new URL(url).protocol;
+    });
+    assert.equal(await directRequest("http://example.test/v1/models"), "http:");
+    assert.equal(routes.length, 1);
     assert.equal(seen.length, 2, "Only encrypted connections use the proxy");
     // Back to a direct connection.
+    await directOnly.follow("https://example.test");
     answer = "DIRECT";
-    await assert.rejects(fetch("https://models.invalid/file"));
+    await followProxy("gemini");
+    assert.equal(await directRequest("https://example.test/file"), "https:");
+    assert.equal(routes[1], "direct");
     assert.equal(seen.length, 2);
   },
 );
