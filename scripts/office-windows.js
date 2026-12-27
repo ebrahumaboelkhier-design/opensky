@@ -31,6 +31,13 @@ async function main() {
   assert.equal(process.platform, "win32");
   const { build, Platform, Arch } = require("electron-builder");
   const options = windowsConfig(process.argv[2]);
+  // Preserve the pinned bundle and integrity checks. The cmd wrapper reparses
+  // quoted NSIS version strings containing spaces. Invoke its native compiler.
+  const { getMakeNsisPath } = require("app-builder-lib/out/toolsets/windows");
+  const bundle = await getMakeNsisPath(options.toolsets.nsis);
+  const native = path.join(path.dirname(bundle.path), "windows");
+  assert.ok(fs.statSync(path.join(native, "Bin", "makensis.exe")).isFile());
+  process.env.ELECTRON_BUILDER_NSIS_DIR = native;
   await build({
     targets: Platform.WINDOWS.createTarget("nsis", Arch.x64),
     config: structuredClone(options),
