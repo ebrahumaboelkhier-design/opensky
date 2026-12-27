@@ -408,9 +408,12 @@ turn, queued audio and screen state. R5 adds one optional local preference for t
 
 The wake test is local. Only a successful match followed by typed
 `/wake-save` writes the label as `wakeName` in preferences.json.
-`/wake-reset` removes it. No voiceprint is saved. Up to 512 characters
-of a reply can be held in session memory for echo comparison. Matching
-is time limited and cannot authenticate the speaker.
+`/wake-reset` removes it. No voiceprint is saved. R10C holds normalized excerpts from
+at most three recent replies in RAM for echo comparison. For each reply it
+uses up to 4096 input characters, taking both ends of oversized messages.
+Matching expires after 3.5–30 seconds. A timer drops expired references and
+session close clears them. An omitted middle, an unrelated TV or a different
+transcription can escape comparison. This cannot authenticate a speaker.
 
 Combining hands-free mode with `--omni-local` opts into sharing eligible
 active clips with the selected numeric loopback custom gateway. Use only
@@ -513,3 +516,19 @@ between checks or auto-save text. A matching accessibility event cannot
 prove the external operation succeeded. Use non-sensitive test apps only.
 Stop cancels pending input. Disable the service in Android settings to
 revoke access. No pairing, remote commands or automatic permission grants.
+
+### Office fork · R10C and Android A03
+
+Only `--r10-test` combined with `--r10-voice-trace` enables the extra event
+buffer. It holds 128 main-process timestamps with numeric session IDs and
+allowlisted source and event codes. The current session subset is printed
+when stopping. Console output may be retained by the operator. No audio,
+transcripts, names or device IDs are sent to this trace. The existing
+provider and workspace storage rules are unchanged.
+
+The A03 overlay uses the existing optional accessibility service. It is
+non-focusable and non-touchable. The review panel remains separate. Motion
+does not perform input. A timeout, a stale receipt, lock, service removal,
+a missing target or a covered center prevents authorization. A second scan
+and a fresh node check still apply. Cancellation cannot undo sent input.
+Never use a synthetic drawing test as approval to control real applications.

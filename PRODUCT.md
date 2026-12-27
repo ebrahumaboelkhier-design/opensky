@@ -1533,7 +1533,7 @@ off. Remove `--omni-read-only` to allow checked actions. No automatic
 fallback to a different provider occurs.
 
 Spoken commands remain subject to R4 checks. The assistant compares recent
-reply text for 3.5 seconds to reduce echo-triggered turns. Stop, pause
+reply excerpts for 3.5 to 30 seconds depending on length to reduce echo-triggered turns. Stop, pause
 and standby remain available. An intentional repetition can also be
 filtered. Echo cancellation is requested from the OS. Whisper still does
 recognition, so measure real-device power and false wakes independently.
@@ -1723,4 +1723,29 @@ profile and send synthetic marks only. Acknowledgment times include IPC.
 A02 adds one optional local action after opening an app. See
 [Android controls](android/README.md#a02-optional-controls) for permission,
 selection, confirmation and cancellation. Use the test screen with synthetic
-data. The phone has a target outline. Animated motion is scheduled for A03.
+data. A02 introduced the target outline. A03 adds motion.
+
+## F04 R10C and Android A03
+
+For a desktop diagnostic on a disposable profile with local Whisper configured,
+use `npm start -- . --r10-test --wake-word --r10-voice-trace`. Use a test
+account and dummy tasks. Test mode does not isolate desktop input or the
+network. Stop emits up to 128 recent event records for that capture to the
+console. Compare controls/stop with controls/blocked on the main process
+clock. This ends at cancellation of the guard. Measure actual OS delivery
+and microphone-to-transcript latency separately. Check the next attempted
+input was rejected. A numeric timing alone cannot establish safety.
+
+`node scripts/bench-r10c.js` runs synthetic noise, repeated text fixtures and
+the input guard with a fake driver. Count field misses over valid calls and false activations
+per monitored hour separately for quiet, background speech and playback.
+The default wake prefix tolerates Arabic diacritics. The OS can change
+devices outside the app. An ambiguous device notification may end listening.
+Stop and select the intended microphone before starting a fresh session.
+Automatic reconnect uses a single-use probe. Correction drops pending work.
+The opt-in F03 early-action rules remain separate.
+
+On Android, tap حركة المؤشر to cycle normal, fast and reduced motion before
+issuing a request. Tap تحديد, wait for the tip, inspect the outline, then
+confirm or stop. A receipt enables review only. No PC link or new permission.
+See [phone acceptance](android/README.md#a03-local-pointer).

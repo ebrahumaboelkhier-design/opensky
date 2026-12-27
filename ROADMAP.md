@@ -2,7 +2,7 @@
 
 ## Office fork · fast interaction
 
-Branch `feature/fast-interaction` after F04 R9, compared with
+Branch `feature/fast-interaction` through F04 R10C and Android A03, compared with
 `main` at `987c88b`. The sections below this branch plan track upstream.
 Use [PRODUCT.md](PRODUCT.md) for switches and behavior and
 [SECURITY.md](SECURITY.md) for data handling. These features are opt-in.
@@ -29,6 +29,19 @@ gave median first searches of 490.16 and 467.94 ms. The median of the
 three warm-search medians fell from 110.33 to 0.12 ms. Keep cold start,
 memory and real keystore costs separate from repeated word searches.
 
+### F04 R10C and Android A03 · pending physical checks
+
+- [x] Test accented names, stale recovery, device changes, echo, late
+  recognition and lock. Add a synthetic benchmark and an opt-in event trace.
+- [x] Draw a touch-through local pointer, bind review to one journey and
+  check deadline, identity and visibility before dispatch.
+- [ ] Measure cases 16–25 on actual microphones. Include TV and acoustic
+  echo, locks, a Bluetooth disconnect, noise and a provider interruption.
+- [ ] Repeat 30 transitions per speed on each of two phones. Verify touch,
+  zoom, RTL, keyboard, system bars, cancellation and frame timing.
+- Next development scope is R10D memory migration and A04 local commands.
+  Track evidence in the [unified plan](docs/office/OpenSky_Unified_Plan_AR.md).
+
 ### F04 R10B and Android A02 · device acceptance pending
 
 - [x] Opt-in desktop motion, reduced motion, cancellation and target checks.
@@ -38,7 +51,7 @@ memory and real keystore costs separate from repeated word searches.
 - [ ] Repeat cases 01–15 on Windows and macOS, including physical takeover,
   capture exclusion and mixed scales. Keep the switch off by default.
 - [ ] Check the service, overlay, keyboard and Back on two real phones.
-  Next work covers R10C voice stability and A03 mobile motion. Pairing
+  R10C and A03 add the simulated checks above. Pairing
   remains deferred until A05 and an isolated desktop receiver.
 
 ### F04 R10A and Android A01 · parallel development
