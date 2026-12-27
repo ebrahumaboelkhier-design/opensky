@@ -42,7 +42,11 @@ if [[ ${1:-} == emulator ]]; then
   if [[ "$api" == 35 ]]; then
     adb shell svc wifi disable
     adb shell svc data disable
-    args+=("-Pandroid.testInstrumentationRunnerArguments.class=app.opensky.mobile.TrialTest,app.opensky.mobile.MotionDeviceTest")
+    suite=app.opensky.mobile.TrialTest,app.opensky.mobile.MotionDeviceTest
+    if [[ -f app/src/androidTest/java/app/opensky/mobile/BaselineDeviceTest.kt ]]; then
+      suite=app.opensky.mobile.BaselineDeviceTest,$suite
+    fi
+    args+=("-Pandroid.testInstrumentationRunnerArguments.class=$suite")
   fi
   adb logcat -c
   "$gradle" --max-workers=2 "${args[@]}" -Pandroid.testInstrumentationRunnerArguments.emptyAvd=yes :app:connectedDebugAndroidTest || {
@@ -51,6 +55,9 @@ if [[ ${1:-} == emulator ]]; then
     exit 1
   }
   adb logcat -d -s A03Stats:I | grep "A03Stats:"
+  if [[ -f app/src/androidTest/java/app/opensky/mobile/BaselineDeviceTest.kt ]]; then
+    adb logcat -d -s A04Base:I | grep "A04Base:"
+  fi
   if [[ "$api" == 35 ]]; then exit 0; fi
   adb logcat -d -s A01Trial:I | grep "visible=" >"$cache/trials"
   cat "$cache/trials"

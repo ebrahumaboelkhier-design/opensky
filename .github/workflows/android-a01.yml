@@ -18,9 +18,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Pin the A04 pointer for a paired emulator comparison
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 53ac6d6e631a525cc2838b40ab9c503229a4d082
+          persist-credentials: false
+          path: reference-a04
+          sparse-checkout: android/app/src/main/java/app/opensky/mobile
       - name: Build, test and exercise a disposable emulator
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           if [ ! -w /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          pkg=java/app/opensky/mobile
+          tests=android/app/src/androidTest/$pkg
+          sed 's/SkyPointer/ReferencePointer/g' "reference-a04/android/app/src/main/$pkg/SkyPointer.kt" > "$tests/ReferencePointer.kt"
+          sed 's/SkyPointer/ReferencePointer/g;s/MotionDeviceTest/BaselineDeviceTest/g;s/A03Stats/A04Base/g' "$tests/MotionDeviceTest.kt" > "$tests/BaselineDeviceTest.kt"
           bash android/ci.sh emulator ${{ matrix.api }}

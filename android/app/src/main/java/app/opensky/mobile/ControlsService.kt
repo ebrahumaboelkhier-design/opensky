@@ -14,7 +14,11 @@ import android.widget.*
 
 class ControlsService : AccessibilityService() {
     companion object { var current:ControlsService?=null
-        private set }
+        private set
+        private val epoch=androidx.compose.runtime.mutableLongStateOf(0L)
+        val generationId get()=epoch.longValue
+        private fun invalidateReview(){epoch.longValue++}
+    }
     private val timer=Handler(Looper.getMainLooper())
     private val wm by lazy { getSystemService(WindowManager::class.java) }
     private val ticket=Ticket()
@@ -58,14 +62,14 @@ class ControlsService : AccessibilityService() {
         super.onCreate()
         registerReceiver(screenOff,android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF))
     }
-    override fun onServiceConnected(){ current=this }
+    override fun onServiceConnected(){ invalidateReview(); current=this }
     override fun onUnbind(intent:android.content.Intent):Boolean {
         stop()
-        if(current===this) current=null
+        if(current===this) {current=null;invalidateReview()}
         return super.onUnbind(intent)
     }
-    override fun onInterrupt()=stop()
-    override fun onDestroy(){ unregisterReceiver(screenOff);stop(); if(current===this) current=null; super.onDestroy() }
+    override fun onInterrupt(){invalidateReview();stop()}
+    override fun onDestroy(){ unregisterReceiver(screenOff);stop(); if(current===this) {current=null;invalidateReview()}; super.onDestroy() }
     override fun onConfigurationChanged(c:Configuration){super.onConfigurationChanged(c);stop()}
     private fun unlocked() = !getSystemService(KeyguardManager::class.java).isKeyguardLocked &&
         getSystemService(PowerManager::class.java).isInteractive

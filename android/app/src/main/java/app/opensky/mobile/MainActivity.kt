@@ -78,7 +78,8 @@ class MainActivity : ComponentActivity() {
         var journal by remember { mutableStateOf(false) }
         var keep by remember { mutableStateOf(history.getBoolean("enabled",false)) }
         var summaries by remember { mutableStateOf(if(keep) history.getString("rows","").orEmpty().lines().filter{it.isNotBlank()} else emptyList()) }
-        var review by remember { mutableStateOf<PhonePlan?>(null) }
+        val connection=ControlsService.generationId
+        var review by remember(connection,locked) { mutableStateOf<PhonePlan?>(null) }
         var disclosure by remember { mutableStateOf(false) }
         var picker by remember { mutableStateOf(false) }
         var editing by remember { mutableStateOf<Entry?>(null) }
@@ -217,6 +218,10 @@ class MainActivity : ComponentActivity() {
                 text={Text((listOf("افتح "+app.label+" · "+app.id.substringBefore('/'))+plan.steps.map{it.describe()}).joinToString("\n"))},
                 confirmButton={TextButton(onClick={
                     review=null
+                    if(connection!=ControlsService.generationId || !interactive()){
+                        stop()
+                        return@TextButton
+                    }
                     say(summary(plan.steps),true)
                     draft=""
                     launch(app,plan.steps)
@@ -243,7 +248,7 @@ class MainActivity : ComponentActivity() {
             dismissButton={TextButton(onClick={summaries=emptyList();history.edit().remove("rows").apply()}){Text("مسح السجل")}})
         if(status) AlertDialog(onDismissRequest={status=false},
             title={Text("فحص محلي · A05")},
-            text={Text(remember(version){trialStatus()},Modifier.verticalScroll(rememberScrollState()))},
+            text={Text(remember(version,connection){trialStatus()},Modifier.verticalScroll(rememberScrollState()))},
             confirmButton={TextButton(onClick={status=false;stop();disclosure=true}){Text("إدارة التحكم")}},
             dismissButton={TextButton(onClick={status=false}){Text("رجوع")}})
         if(disclosure) AlertDialog(onDismissRequest={disclosure=false},

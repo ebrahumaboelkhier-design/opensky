@@ -9,11 +9,12 @@ import android.graphics.Path
 import android.graphics.Color
 import android.os.SystemClock
 import android.view.View
+import android.widget.FrameLayout
 import kotlin.math.hypot
 
 // Screen coordinates stay physical even on RTL layouts. The containing window
 // never receives touches. A receipt only unlocks the separate review button.
-class SkyPointer(context:Context): View(context) {
+class SkyPointer(context:Context): FrameLayout(context) {
     private val d=resources.displayMetrics.density
     private val pen=Paint(Paint.ANTI_ALIAS_FLAG)
     private val arrow=Path().apply {
@@ -63,9 +64,25 @@ class SkyPointer(context:Context): View(context) {
     private var lateNs=25_000_000.0
     private var offsetX=0
     private var offsetY=0
-    init { importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO; isClickable=false }
+    private val radius=kotlin.math.ceil(28*d).toInt()
+    private var arrived=false
+    // Keep the stationary outline in the parent display list. Only the small
+    // cursor layer moves. Count actual draws, never scheduled callbacks.
+    private val cursor=object:View(context){
+        override fun onDraw(c:Canvas){ drawCursor(c) }
+    }
+    private val advance=Runnable { if(moving && initialized) position(SystemClock.uptimeMillis()) }
+    init {
+        setWillNotDraw(false)
+        importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        isClickable=false
+        addView(cursor,LayoutParams(radius*2,radius*2,android.view.Gravity.TOP or android.view.Gravity.LEFT))
+    }
     fun clearFlight(){
-        serial++;receipt=null;invalid=null;moving=false;invalidate()
+        removeCallbacks(advance)
+        serial++;receipt=null;invalid=null;moving=false;initialized=false
+        cursor.invalidate()
+        invalidate()
     }
     override fun onDetachedFromWindow(){clearFlight();super.onDetachedFromWindow()}
     fun fly(rect:Rect,mode:Speed,failed:()->Unit,done:(Long,Int)->Unit) {
@@ -81,7 +98,6 @@ class SkyPointer(context:Context): View(context) {
         if(!moving) return
         val id=serial
         getLocationOnScreen(screen)
-        val now=SystemClock.elapsedRealtimeNanos()
         if(!initialized) {
             offsetX=screen[0];offsetY=screen[1]
             bounds.set(box)
@@ -95,26 +111,38 @@ class SkyPointer(context:Context): View(context) {
             duration=speed.ms(hypot(origin.x-end.x,origin.y-end.y)/d)
             initialized=true
         }
+        c.drawRoundRect(bounds,6*d,6*d,pen)
+        position(drawingTime)
+    }
+    private fun position(frameMs:Long) {
+        val progress=if(duration==0) 1f else ((frameMs-startMs).toFloat()/duration).coerceIn(0f,1f)
+        val p=arc(origin,end,progress)
+        tip.set(p.x.coerceIn(0f,width-1f),p.y.coerceIn(0f,height-1f))
+        hasTip=true
+        cursor.x=tip.x-radius
+        cursor.y=tip.y-radius
+        arrived=progress>=1f
+        cursor.invalidate()
+    }
+    private fun drawCursor(c:Canvas) {
+        if(!moving || !initialized) return
+        val id=serial
+        getLocationOnScreen(screen)
+        val now=SystemClock.elapsedRealtimeNanos()
         if(offsetX!=screen[0] || offsetY!=screen[1]) {
             post { if(id==serial) invalid?.invoke() };return
         }
-        val progress=if(duration==0) 1f else ((drawingTime-startMs).toFloat()/duration).coerceIn(0f,1f)
         if(last>0){intervals++;drawSpanNs+=now-last}
         if(last>0 && now-last>lateNs) late++
         last=now
-        val p=arc(origin,end,progress)
-        val x=p.x.coerceIn(0f,width-1f)
-        val y=p.y.coerceIn(0f,height-1f)
-        tip.set(x,y)
-        hasTip=true
-        c.drawRoundRect(bounds,6*d,6*d,pen)
-        if(progress>=1f) c.drawCircle(x,y,10*d,pen)
         c.save()
-        c.translate(x,y)
+        c.translate(radius.toFloat(),radius.toFloat())
+        if(arrived) c.drawCircle(0f,0f,10*d,pen)
         c.scale(if(end.x>width-22*d) -1f else 1f,if(end.y>height-25*d) -1f else 1f)
         c.drawBitmap(sprite,-2*d,-2*d,filter)
         c.restore()
-        if(progress<1f) invalidate()
+        removeCallbacks(advance)
+        if(!arrived) postOnAnimation(advance)
         else if(receipt!=null) postOnAnimation {
             if(serial!=id || !isAttachedToWindow) return@postOnAnimation
             val callback=receipt
