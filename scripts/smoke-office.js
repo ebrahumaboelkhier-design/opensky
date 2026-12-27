@@ -3,10 +3,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { spawn, execFileSync } = require("node:child_process");
 const { pack } = require("./office-pack");
 const { office } = require("../app/office-identity");
 async function run(root) {
+  // Never do this on an interactive workstation with live provider credentials.
+  if (
+    process.env.RUNNER_ENVIRONMENT !== "github-hosted" ||
+    process.env.CI !== "true"
+  )
+    throw Error("Parallel sessions require the disposable GitHub runner");
   const { build, Platform, Arch } = require("electron-builder");
   const original = path.join(root, "original");
   await build({
@@ -66,6 +72,74 @@ async function run(root) {
   assert.equal(fs.readFileSync(file, "utf8"), '{"language":"ar"}');
   assert.equal(fs.readFileSync(pref, "utf8"), '{"language":"en"}');
   assert.deepEqual(snapshot(), untouched);
+  // Unlike the --stop timing, launch both packaged apps side by side.
+  const wait = require("node:timers/promises").setTimeout;
+  async function session(bin, profile, exercise) {
+    const child = spawn(
+      bin,
+      [
+        "--login",
+        "--disable-gpu",
+        "--password-store=basic",
+        "--disable-background-networking",
+      ],
+      {
+        env: {
+          HOME: home,
+          XDG_CONFIG_HOME: config,
+          XDG_DATA_HOME: env.XDG_DATA_HOME,
+          XDG_CACHE_HOME: env.XDG_CACHE_HOME,
+          PATH: env.PATH,
+          LANG: "C.UTF-8",
+          DISPLAY: env.DISPLAY,
+          XAUTHORITY: env.XAUTHORITY,
+        },
+        stdio: ["ignore", "ignore", "inherit"],
+      },
+    );
+    const ended = require("node:events").once(child, "exit");
+    const lock = path.join(profile, "SingletonLock");
+    function ownsLock() {
+      try {
+        return fs.readlinkSync(lock).endsWith("-" + child.pid);
+      } catch {
+        return false;
+      }
+    }
+    try {
+      for (let i = 0; i < 100 && !ownsLock() && child.exitCode === null; i++)
+        await wait(100);
+      assert.ok(
+        ownsLock(),
+        "missing isolated instance lock for " + path.basename(bin),
+      );
+      await wait(1400);
+      await exercise();
+      assert.ok(
+        ownsLock() && child.exitCode === null && !child.signalCode,
+        "session ended early",
+      );
+    } finally {
+      if (child.exitCode === null && !child.signalCode) child.kill("SIGTERM");
+      const timeout = setTimeout(() => child.kill("SIGKILL"), 5000);
+      try {
+        await ended;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  }
+  await session(base, old, async () => {
+    for (const bin of [first, second, first]) {
+      await session(bin, path.dirname(file), async () => {
+        assert.equal(JSON.parse(fs.readFileSync(file)).language, "ar");
+        assert.equal(JSON.parse(fs.readFileSync(pref)).language, "en");
+      });
+    }
+  });
+  console.log(
+    "R10E separate live Linux locks and retained profile languages OK",
+  );
   console.log(
     "R10E Linux --stop ms, sorted n=7",
     JSON.stringify({ before, after }),
