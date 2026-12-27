@@ -1,4 +1,4 @@
-# OpenSky A04 · phone only
+# OpenSky A05 · phone only
 
 Development ID `app.opensky.mobile.dev`. Open this directory as a Gradle project
 in Android Studio, with JDK 17, Gradle 8.11.1 and Android SDK 35. Min API 29.
@@ -81,3 +81,27 @@ History is off by default. Opting in keeps 30 local request summaries with
 action categories only. Turning it off clears them. No audio or draft content
 is kept by this feature. Speech recognition still uses the system recognizer.
 The 30 text fixtures and their punctuation variants do not test real noise.
+
+### A05 internal trial
+
+Use a disposable device profile with synthetic data. Build locally with the
+same internal debug keystore for upgrades. Check app/build/outputs/apk/debug/app-debug.apk
+against the SHA-256 from that build. Never distribute the CI debug key or APK.
+Run CI on clean emulators only. API 30 runs the full launch suite. API 35
+runs the compatibility and pointer suites offline. Neither enables accessibility.
+
+Record one row per manufacturer on two physical devices. Record API, build,
+refresh rate, battery % and thermal status before and after 15 minutes of
+the same workload at fixed brightness. Use the local فحص panel. No names,
+IDs, transcripts, screenshots or headset addresses. Repeat 30 flights per mode.
+During separate trials lock during review, remove wired and Bluetooth headsets
+during dictation, disconnect data and Wi-Fi, interrupt service, revoke access
+in Settings, deny the external recognizer its mic permission and restart.
+Check that pending actions never resume, text stays available offline and no
+voice result auto-runs. Record stop-to-disappearance and visible frame times.
+Restore test settings manually. Review distribution policy before release.
+
+| Device | API / build | Battery / heat | Motion / stop | Lock / service / permissions | Audio / offline |
+|---|---|---|---|---|---|
+| Vendor 1 | pending | pending | pending | pending | pending |
+| Vendor 2 | pending | pending | pending | pending | pending |

@@ -20,9 +20,29 @@ class SkyPointer(context:Context): View(context) {
         moveTo(0f,0f);lineTo(4*d,22*d);lineTo(9*d,15*d)
         lineTo(19*d,14*d);close()
     }
+    // Rasterize the three arrow layers once, retaining a transparent stroke margin.
+    private val sprite=android.graphics.Bitmap.createBitmap(kotlin.math.ceil(25*d).toInt(),
+        kotlin.math.ceil(30*d).toInt(),android.graphics.Bitmap.Config.ARGB_8888).also {
+        val canvas=Canvas(it)
+        canvas.translate(2*d,4*d)
+        pen.color=0x55000000
+        canvas.drawPath(arrow,pen)
+        canvas.translate(0f,-2*d)
+        pen.color=Color.rgb(41,176,255)
+        canvas.drawPath(arrow,pen)
+        pen.style=Paint.Style.STROKE
+        pen.strokeJoin=Paint.Join.ROUND
+        pen.strokeWidth=2*d
+        pen.color=Color.WHITE
+        canvas.drawPath(arrow,pen)
+        pen.color=Color.rgb(52,199,255)
+    }
+    private val filter=Paint(Paint.FILTER_BITMAP_FLAG)
     private val screen=IntArray(2)
     private val bounds=RectF()
-    private var tip:Point?=null
+    private val tip=android.graphics.PointF()
+    private var hasTip=false
+    private var startMs=0L
     private var origin=Point(0f,0f)
     private var end=origin
     private var serial=0L
@@ -52,6 +72,7 @@ class SkyPointer(context:Context): View(context) {
         clearFlight()
         box=Rect(rect);speed=mode;invalid=failed;receipt=done
         moving=true;initialized=false;last=0;late=0;intervals=0;drawSpanNs=0
+        startMs=SystemClock.uptimeMillis()
         started=SystemClock.elapsedRealtimeNanos()
         lateNs=1_500_000_000.0/(display?.refreshRate?.takeIf { it>0 } ?: 60f)
         invalidate()
@@ -70,32 +91,29 @@ class SkyPointer(context:Context): View(context) {
                 !bounds.contains(end.x,end.y)) {
                 post { if(id==serial) invalid?.invoke() };return
             }
-            origin=tip ?: Point((end.x+64*d).coerceAtMost(width-1f),(end.y+80*d).coerceAtMost(height-1f))
+            origin=if(hasTip) Point(tip.x,tip.y) else Point((end.x+64*d).coerceAtMost(width-1f),(end.y+80*d).coerceAtMost(height-1f))
             duration=speed.ms(hypot(origin.x-end.x,origin.y-end.y)/d)
             initialized=true
         }
         if(offsetX!=screen[0] || offsetY!=screen[1]) {
             post { if(id==serial) invalid?.invoke() };return
         }
-        val progress=if(duration==0) 1f else ((now-started)/1e6f/duration).coerceIn(0f,1f)
+        val progress=if(duration==0) 1f else ((drawingTime-startMs).toFloat()/duration).coerceIn(0f,1f)
         if(last>0){intervals++;drawSpanNs+=now-last}
         if(last>0 && now-last>lateNs) late++
         last=now
         val p=arc(origin,end,progress)
         val x=p.x.coerceIn(0f,width-1f)
         val y=p.y.coerceIn(0f,height-1f)
-        tip=Point(x,y)
-        pen.style=Paint.Style.STROKE;pen.strokeWidth=2*d;pen.color=Color.rgb(52,199,255)
+        tip.set(x,y)
+        hasTip=true
         c.drawRoundRect(bounds,6*d,6*d,pen)
         if(progress>=1f) c.drawCircle(x,y,10*d,pen)
         c.save()
         c.translate(x,y)
         c.scale(if(end.x>width-22*d) -1f else 1f,if(end.y>height-25*d) -1f else 1f)
-        pen.style=Paint.Style.FILL;pen.color=0x55000000
-        c.translate(0f,2*d);c.drawPath(arrow,pen);c.translate(0f,-2*d)
-        pen.color=Color.rgb(41,176,255);c.drawPath(arrow,pen)
-        pen.style=Paint.Style.STROKE;pen.strokeJoin=Paint.Join.ROUND
-        pen.color=Color.WHITE;c.drawPath(arrow,pen);c.restore()
+        c.drawBitmap(sprite,-2*d,-2*d,filter)
+        c.restore()
         if(progress<1f) invalidate()
         else if(receipt!=null) postOnAnimation {
             if(serial!=id || !isAttachedToWindow) return@postOnAnimation

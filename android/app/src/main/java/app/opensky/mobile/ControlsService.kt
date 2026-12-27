@@ -99,7 +99,7 @@ class ControlsService : AccessibilityService() {
     }
     private fun params(w:Int,h:Int,touch:Boolean) = WindowManager.LayoutParams(
         w,h,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
             (if(touch) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),PixelFormat.TRANSLUCENT)
     private fun showPanel(pkg:String, step:Step) {
         val id=generation

@@ -13,12 +13,19 @@ if [[ ${1:-} == emulator ]]; then
   export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
   export ANDROID_AVD_HOME="$cache/avd"
   mkdir -p "$ANDROID_AVD_HOME"
-  image='system-images;android-30;default;x86_64'
+  api=${2:-30}
+  [[ "$api" == 30 || "$api" == 35 ]]
+  apk=app/build/outputs/apk/debug/app-debug.apk
+  "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+  sha256sum "$apk"
+  [[ -z "$(adb devices | tail -n +2 | grep -v '^$' || true)" ]]
+  export ANDROID_SERIAL=emulator-5578
+  image="system-images;android-$api;default;x86_64"
   sdkmanager "$image" >/dev/null
   avdmanager create avd --device pixel_4 -n skytest -k "$image" --force </dev/null
   test -s "$ANDROID_AVD_HOME/skytest.ini"
   emulator -list-avds
-  emulator -avd skytest -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -wipe-data >"$cache/emulator.log" 2>&1 &
+  emulator -port 5578 -avd skytest -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -wipe-data >"$cache/emulator.log" 2>&1 &
   pid=$!
   trap 'kill "$pid" 2>/dev/null || true; rm -rf "$cache"' EXIT
   for i in {1..100}; do
@@ -26,17 +33,25 @@ if [[ ${1:-} == emulator ]]; then
     if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
     sleep 3
   done
+  [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
   adb shell input keyevent 82
   adb shell settings put global window_animation_scale 0
   adb shell settings put global transition_animation_scale 0
   adb shell settings put global animator_duration_scale 0
+  args=()
+  if [[ "$api" == 35 ]]; then
+    adb shell svc wifi disable
+    adb shell svc data disable
+    args+=("-Pandroid.testInstrumentationRunnerArguments.class=app.opensky.mobile.TrialTest,app.opensky.mobile.MotionDeviceTest")
+  fi
   adb logcat -c
-  "$gradle" --max-workers=2 -Pandroid.testInstrumentationRunnerArguments.emptyAvd=yes :app:connectedDebugAndroidTest || {
+  "$gradle" --max-workers=2 "${args[@]}" -Pandroid.testInstrumentationRunnerArguments.emptyAvd=yes :app:connectedDebugAndroidTest || {
     adb logcat -d -s A03Stats:I || true
     grep -h -A8 '<failure' app/build/outputs/androidTest-results/connected/debug/*.xml || true
     exit 1
   }
   adb logcat -d -s A03Stats:I | grep "A03Stats:"
+  if [[ "$api" == 35 ]]; then exit 0; fi
   adb logcat -d -s A01Trial:I | grep "visible=" >"$cache/trials"
   cat "$cache/trials"
   test "$(grep -c "visible=true" "$cache/trials")" -eq 30

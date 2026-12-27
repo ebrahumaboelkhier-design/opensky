@@ -25,11 +25,29 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private val voice=VoiceRequest()
+    private var locked by mutableIntStateOf(0)
+    private val interruptions=object:android.content.BroadcastReceiver(){
+        override fun onReceive(context:android.content.Context,intent:Intent){
+            voice.interrupt()
+            if(intent.action==Intent.ACTION_SCREEN_OFF){
+                ControlsService.current?.stop()
+                locked++
+            }
+        }
+    }
+    override fun onDestroy(){
+        unregisterReceiver(interruptions)
+        super.onDestroy()
+    }
     override fun onStart() { super.onStart(); ControlsService.current?.stop() }
     private var refresh by mutableIntStateOf(0)
     override fun onResume() { super.onResume(); refresh++ }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        registerReceiver(interruptions,android.content.IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        })
         setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 MaterialTheme(colorScheme = darkColorScheme(
@@ -65,7 +83,11 @@ class MainActivity : ComponentActivity() {
         var picker by remember { mutableStateOf(false) }
         var editing by remember { mutableStateOf<Entry?>(null) }
         var choices by remember { mutableStateOf(emptyList<Entry>()) }
-        var listening by rememberSaveable { mutableStateOf(false) }
+        var listening by remember { mutableStateOf(false) }
+        var status by remember { mutableStateOf(false) }
+        LaunchedEffect(locked) {
+            if(locked>0){draft="";review=null;choices=emptyList();editing=null;disclosure=false}
+        }
         val messages = remember { mutableStateListOf<Pair<Boolean,String>>() }
         fun say(s:String, user:Boolean=false) {
             messages.add(user to s)
@@ -96,7 +118,7 @@ class MainActivity : ComponentActivity() {
         }
         fun stop() {
             ControlsService.current?.stop()
-            listening=false
+            voice.interrupt()
             review=null
             choices=emptyList()
             draft=""
@@ -126,8 +148,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         val speech=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { response ->
-            if(listening) {
-                listening=false
+            listening=false
+            if(voice.finish(interactive())) {
                 val words=response.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
                 if(response.resultCode==Activity.RESULT_OK && !words.isNullOrBlank()) {
                     if(words.length>320){draft="";say("الأمر طويل. اختصره وجرّب تاني.");return@rememberLauncherForActivityResult}
@@ -139,6 +161,7 @@ class MainActivity : ComponentActivity() {
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
             Column(Modifier.safeDrawingPadding().imePadding().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    TextButton(onClick={status=true},modifier=Modifier.testTag("trial")){Text("فحص")}
                     Text("OpenSky",Modifier.weight(1f),style=MaterialTheme.typography.headlineMedium)
                     TextButton(onClick={stop()}) { Text("إيقاف",color=Color(0xFFFFB4AC)) }
                 }
@@ -171,6 +194,7 @@ class MainActivity : ComponentActivity() {
                     Button(modifier=Modifier.testTag("submit"),onClick={submit()},enabled=apps!=null && draft.length<=320 && draft.isNotBlank() && !listening){Text("تنفيذ")}
                     OutlinedButton(enabled=!listening,onClick={
                         choices=emptyList()
+                        if(!voice.begin()) return@OutlinedButton
                         listening=true
                         try {
                             speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -178,6 +202,7 @@ class MainActivity : ComponentActivity() {
                                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ar-EG")
                                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true))
                         } catch (_: RuntimeException) {
+                            voice.finish(false)
                             listening=false
                             say("خدمة الصوت غير متاحة. استخدم الكتابة.")
                         }
@@ -216,6 +241,11 @@ class MainActivity : ComponentActivity() {
             }},
             confirmButton={TextButton(onClick={journal=false}){Text("رجوع")}},
             dismissButton={TextButton(onClick={summaries=emptyList();history.edit().remove("rows").apply()}){Text("مسح السجل")}})
+        if(status) AlertDialog(onDismissRequest={status=false},
+            title={Text("فحص محلي · A05")},
+            text={Text(remember(version){trialStatus()},Modifier.verticalScroll(rememberScrollState()))},
+            confirmButton={TextButton(onClick={status=false;stop();disclosure=true}){Text("إدارة التحكم")}},
+            dismissButton={TextButton(onClick={status=false}){Text("رجوع")}})
         if(disclosure) AlertDialog(onDismissRequest={disclosure=false},
             title={Text("تحكم اختياري في تطبيق واحد")},
             text={Text("جرّب افتح الملفات وبعدين انزل ثم اضغط بحث. كل خطوة محتاجة تحديد وتأكيد منفصل. الخدمة تقدر تشوف عناصر الشاشة وتنفذ إجراء. عند طلب التحديد تفحص عناصر التطبيق المختار محليًا دون حفظها. انتظر وصول المؤشر وراجع الهدف قبل التأكيد. الإيقاف يلغي الطلب المعلق. لتفعيل الخدمة أو تعطيلها افتح إعدادات تسهيل الاستخدام. لا تدخل أسرارًا أو بيانات دفع.")},
