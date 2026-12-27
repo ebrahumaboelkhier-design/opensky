@@ -60,6 +60,7 @@ function owned(text) {
 class Login {
   constructor({
     app,
+    officeBuild = false,
     platform = process.platform,
     env = process.env,
     execPath = process.execPath,
@@ -72,7 +73,12 @@ class Login {
       env.XDG_CONFIG_HOME && path.isAbsolute(env.XDG_CONFIG_HOME)
         ? env.XDG_CONFIG_HOME
         : path.join(home, ".config");
-    this.file = path.join(config, "autostart", "opensky.desktop");
+    this.officeBuild = officeBuild;
+    this.file = path.join(
+      config,
+      "autostart",
+      officeBuild ? "opensky-office.desktop" : "opensky.desktop",
+    );
   }
   available() {
     if (this.platform === "linux") return true;
@@ -186,10 +192,10 @@ class Login {
           [
             "[Desktop Entry]",
             "Type=Application",
-            "Name=Opensky",
+            this.officeBuild ? "Name=OpenSky Office" : "Name=Opensky",
             "Comment=Control your desktop by voice or text",
             this.exec(),
-            "Icon=opensky",
+            this.officeBuild ? "Icon=opensky-office" : "Icon=opensky",
             "Terminal=false",
             "X-GNOME-Autostart-enabled=true",
             marker,

@@ -50,3 +50,5 @@ jobs:
             sudo apt-get install --no-install-recommends -y gnome-keyring libsecret-1-0
           fi
           bash scripts/r10d-keyring.sh
+      - name: R10E Linux side-by-side directory packages, upgrade and rollback
+        run: xvfb-run -a node scripts/smoke-office.js

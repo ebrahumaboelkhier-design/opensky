@@ -41,6 +41,8 @@ if (needsX11Relaunch(process.env, process.argv, process.platform))
   return relaunchX11(app);
 const r10Profile = require("./r10-profile").testProfile(app, process.argv);
 
+const officeBuild = require("./office-identity").active(app);
+const updatesDisabled = officeBuild || !!r10Profile;
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
@@ -931,9 +933,9 @@ const permissionState = () =>
     undefined,
     driver.gnome,
   );
-const login = new Login({ app });
+const login = new Login({ app, officeBuild });
 const updates = new Updates({
-  disabled: !!r10Profile,
+  disabled: updatesDisabled,
   tr,
   app,
   shell,
@@ -1085,9 +1087,9 @@ function settings() {
     chatsEnabled: !!memory,
     version: app.getVersion(),
     packaged: app.isPackaged,
-    updatesDisabled: !!r10Profile,
-    automaticUpdates: !r10Profile && config.automaticUpdates !== false,
-    updatesItself: updates.installs(),
+    updatesDisabled,
+    automaticUpdates: !updatesDisabled && config.automaticUpdates !== false,
+    updatesItself: !updatesDisabled && updates.installs(),
     updateProgress,
     provider: connection,
     configured: configured(),
@@ -1592,7 +1594,7 @@ function presenceState() {
     keys: labels(shortcut),
     busy: busy || reviewing(),
     listening: waylandOnly || config.voice === false ? undefined : voice,
-    updates: !waylandOnly,
+    updates: !waylandOnly && !updatesDisabled,
     updateReady: !!updates.ready,
     settings: !waylandOnly,
     text: tr("Ready"),

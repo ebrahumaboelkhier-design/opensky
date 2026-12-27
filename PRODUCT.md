@@ -1773,3 +1773,21 @@ be undone. An overlong speech result is rejected instead of executing a prefix.
 Open السجل to opt into local action categories for the last 30 requests.
 Clear summaries with مسح السجل or disable saving to clear and stop retention.
 These entries describe launch requests and do not verify outcomes.
+
+## F04 R10E and Android A05
+
+Use `node scripts/start.js app/office-main.js` for the opt-in Office entry.
+On Linux x64 after installing dependencies, `node scripts/office-pack.js`
+builds an internal directory in a fresh dist-office-* folder. Run the
+opensky-office executable from linux-unpacked. Keep the complete previous
+folder for rollback. Quit before switching between folders. Never point an
+older binary at newer production data. The two lab revisions use the same
+schema and synthetic preferences. No installer or release is created.
+The usual start and packaging commands still select upstream.
+
+A05 adds an Arabic local check (فحص) for system thermal level, battery,
+headset presence and service connection. Open it again for a new snapshot.
+Manage optional control through the existing disclosure and Android settings.
+An interrupted recognition request discards its result. Screen off clears
+pending review and draft state. The pointer reuses a density-specific sprite
+and uses the frame clock while retaining real elapsed time for measurements.

@@ -551,3 +551,20 @@ The optional action_summaries preferences live in private app storage and
 contain the opt-in and up to 30 category strings. No app labels, raw requests,
 draft text or recordings are saved by this history. This does not change
 existing aliases, the OS speech recognizer or host-app autosave behavior.
+
+### Office fork · R10E and Android A05
+
+OpenSky Office (app.opensky.office) uses internal-offline with no feed,
+installer or update checks. ebrahumaboelkhier-design identifies the fork,
+not a signing certificate. The Linux trial uses no signing credentials.
+Separate directories under appData/OpenSky Office hold userData, sessionData,
+crashDumps and logs. Existing directory links are rejected at these levels.
+Do not share an OS account with an untrusted writer. This is profile
+separation, not a sandbox. The Linux login entry is opensky-office.desktop.
+Use --r10-test with the Office entry for a disposable profile.
+
+A05 adds no requested permissions. The panel reads a local snapshot without
+device names or identifiers. The external recognizer can still use its own
+permissions and network. Android audio-becoming-noisy is a best-effort signal,
+not detection of every possible Bluetooth route change. Do not enable the
+service automatically or publish debug APKs. See android/README.md for trials.

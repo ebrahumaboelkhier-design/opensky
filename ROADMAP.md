@@ -2,7 +2,7 @@
 
 ## Office fork · fast interaction
 
-Branch `feature/fast-interaction` through F04 R10D and Android A04, compared with
+Branch `feature/fast-interaction` through F04 R10E and Android A05, compared with
 `main` at `987c88b`. The sections below this branch plan track upstream.
 Use [PRODUCT.md](PRODUCT.md) for switches and behavior and
 [SECURITY.md](SECURITY.md) for data handling. These features are opt-in.
@@ -29,6 +29,15 @@ gave median first searches of 490.16 and 467.94 ms. The median of the
 three warm-search medians fell from 110.33 to 0.12 ms. Keep cold start,
 memory and real keystore costs separate from repeated word searches.
 
+### F04 R10E and Android A05
+
+- [x] Isolate Office paths, Linux login, package metadata and update policy.
+- [x] Add APK signature checks, local diagnostics, lock and late voice tests.
+- [ ] Validate installed upgrade and rollback on physical systems, including
+  Windows and macOS, with separate signing and distribution review.
+- [ ] Complete both manufacturer rows in android/README.md before B01.
+  A separate isolated receiver is also required. F05 remains separate.
+
 ### F04 R10D and Android A04
 
 - [x] Retain a bounded prefix during overflow. Compare cold and repeated
@@ -39,7 +48,7 @@ memory and real keystore costs separate from repeated word searches.
   summaries, and measure pointer frame intervals again.
 - [ ] Check physical lock and migration on supported desktop systems and
   recognition of 30 mixed sentences in quiet and noise on two phones.
-- Next scope is R10E independent installation and A05 device compatibility.
+- R10E and A05 follow this milestone.
   Pairing still requires A05 and an isolated desktop receiver.
 
 ### F04 R10C and Android A03 · pending physical checks
