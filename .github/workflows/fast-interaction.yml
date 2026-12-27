@@ -29,6 +29,7 @@ jobs:
         run: |
           xvfb-run -a node scripts/start.js scripts/smoke-pointer.js
           xvfb-run -a node scripts/start.js scripts/smoke-pointer.js --force-prefers-reduced-motion
+          xvfb-run -a node scripts/start.js scripts/smoke-pointer.js --force-device-scale-factor=1.5 --check-scaling
       - name: Workspace chats with temporary data
         run: xvfb-run -a node scripts/start.js scripts/smoke-chats.js
       - name: Default desktop without fork switches

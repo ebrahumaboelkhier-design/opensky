@@ -5,6 +5,7 @@ const { PointerFlight } = require("../app/pointer-flight");
 const { setTimeout: wait } = require("node:timers/promises");
 const { testProfile } = require("../app/r10-profile");
 testProfile(app, ["--r10-test"]);
+app.on("window-all-closed", () => {});
 app
   .whenReady()
   .then(async () => {
@@ -41,6 +42,56 @@ app
     assert.ok(await read("innerWidth > 300 && innerHeight > 300"));
     if (process.argv.includes("--force-prefers-reduced-motion"))
       assert.ok(reduced);
+    if (process.argv.includes("--check-scaling")) {
+      assert.ok(!reduced);
+      const pixels = (x, y) =>
+        gate.wait(wc, new AbortController().signal, (id) =>
+          wc.send("mark", { action: "pointer", id, slow: true }, { x, y }),
+        );
+      const size = await read("[innerWidth,innerHeight,devicePixelRatio]");
+      const right = Math.floor(size[0] * size[2]) - 1,
+        bottom = Math.floor(size[1] * size[2]) - 1;
+      assert.equal(size[2], 1.5);
+      for (const [x, y] of [
+        [0, 0],
+        [right, 0],
+        [0, bottom],
+        [right, bottom],
+      ]) {
+        await pixels(x, y);
+        const diff = await read(
+          `(()=>{const m=new DOMMatrix(getComputedStyle(peak).transform);return Math.hypot(m.m41*devicePixelRatio-${x},m.m42*devicePixelRatio-${y})})()`,
+        );
+        assert.ok(diff < 0.1, String(diff));
+      }
+      console.log("corners ok");
+      const moving = pixels(2, 2);
+      await wait(80);
+      // Freeze just before arrival so a busy runner cannot race the test.
+      assert.equal(
+        await read(
+          "(()=>{flight.pause();flight.currentTime=flight.effect.getTiming().duration-30;return flight.playState})()",
+        ),
+        "paused",
+      );
+      wc.send("clear");
+      gate.cancel();
+      await assert.rejects(moving);
+      await wait(170);
+      assert.deepEqual(replies, [1, 2, 3, 4]);
+      console.log("late stop ok");
+      const resize = send(800, 750, true);
+      await wait(100);
+      window.setContentSize(530, 390);
+      await assert.rejects(resize);
+      console.log("resize ok");
+      const die = send(300, 300, true);
+      await wait(70);
+      window.destroy();
+      await assert.rejects(die);
+      console.log("close ok");
+      return app.exit(0);
+    }
     const start = performance.now();
     await send(100, 100);
     const elapsed = performance.now() - start;
