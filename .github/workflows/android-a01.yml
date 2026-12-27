@@ -2,7 +2,7 @@ name: Android A05
 on:
   push:
     branches: [feature/fast-interaction]
-    paths: ['android/**', 'shared/mobile/**', '.github/workflows/android-a01.yml']
+    paths: ['android/**', 'shared/**', 'app/**', 'assets/**', 'scripts/**', 'packaging/**', 'package*.json', '.github/workflows/office-preview.yml', '.github/workflows/android-a01.yml']
 permissions:
   contents: read
 jobs:

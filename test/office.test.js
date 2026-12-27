@@ -88,3 +88,24 @@ test("Office startup entries are independent and update requests stay offline", 
   assert.equal(u.enabled, false);
   assert.equal(u.shouldTell(undefined), false);
 });
+
+test("Windows preview keeps Office isolation and bundles the existing native engines", () => {
+  const { windowsConfig } = require("../scripts/office-windows");
+  const options = windowsConfig("12");
+  assert.equal(options.appId, "app.opensky.office");
+  assert.equal(options.extraMetadata.main, "app/office-main.js");
+  assert.equal(
+    options.extraMetadata.version,
+    require("../package.json").version + "-office.12",
+  );
+  assert.equal(options.publish, null);
+  assert.equal(options.nsis.perMachine, false);
+  assert.equal(options.nsis.deleteAppDataOnUninstall, false);
+  assert.deepEqual(
+    options.win.extraResources.map((item) => item.to),
+    ["whisper", "llama", "controls"],
+  );
+  assert.doesNotMatch(JSON.stringify(options), /saadkamal|Monstar Lab/);
+  assert.throws(() => windowsConfig("0"));
+  assert.throws(() => windowsConfig("../x"));
+});

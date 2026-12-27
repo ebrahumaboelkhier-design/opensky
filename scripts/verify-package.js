@@ -19,7 +19,15 @@ module.exports = async ({
           "Resources",
         )
       : join(appOutDir, "resources");
-  verifyResources(root, electronPlatformName, cpu, packager.projectDir);
+  verifyResources(
+    root,
+    electronPlatformName,
+    cpu,
+    packager.projectDir,
+    packager.appInfo?.id === "app.opensky.office"
+      ? "OpenSky Office.exe"
+      : "Opensky.exe",
+  );
 };
 
 // Recheck what was downloaded using the same checks as the build hook.
@@ -36,7 +44,13 @@ if (require.main === module) {
   );
 }
 
-function verifyResources(root, electronPlatformName, cpu, projectDir) {
+function verifyResources(
+  root,
+  electronPlatformName,
+  cpu,
+  projectDir,
+  executable = "Opensky.exe",
+) {
   const entries = verifySources(
     join(root, "app.asar"),
     projectDir,
@@ -122,7 +136,7 @@ function verifyResources(root, electronPlatformName, cpu, projectDir) {
         "Local AI will be slow on Windows for ARM. Run npm run servers:arm64 before a release.",
       );
     for (const [file, machine] of [
-      [join(root, "..", "Opensky.exe"), cpu],
+      [join(root, "..", executable), cpu],
       [binding, cpu],
       [join(root, "llama", "llama-server.exe"), cpu],
       ...require("../app/whisper")

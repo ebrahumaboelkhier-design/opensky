@@ -1,0 +1,123 @@
+name: Office preview
+on:
+  push:
+    branches: [feature/fast-interaction]
+    paths:
+      - 'app/**'
+      - 'assets/**'
+      - 'android/**'
+      - 'shared/**'
+      - 'scripts/**'
+      - 'packaging/**'
+      - 'package*.json'
+      - '.github/workflows/office-preview.yml'
+      - '!**/*.md'
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'ebrahumaboelkhier-design/opensky'
+    runs-on: windows-2025
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          cache: npm
+      - run: node scripts/check-lockfile.js
+      - run: npm ci --ignore-scripts --no-audit
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            vendor/whisper/win-x64
+            vendor/llama/win-x64
+          key: office-native-x64-v1-${{ hashFiles('scripts/native-build.js','scripts/llama.js','scripts/whisper.js','app/whisper.js','packaging/servers/**') }}
+      - run: npm run servers
+      - run: node scripts/office-windows.js "$env:GITHUB_RUN_NUMBER"
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: office-windows
+          path: dist-office/OpenSky-Office-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+          overwrite: true
+  android:
+    if: github.repository == 'ebrahumaboelkhier-design/opensky'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      signer: ${{ steps.sign.outputs.signer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash android/ci.sh preview "$GITHUB_RUN_NUMBER"
+      - id: sign
+        run: bash android/sign-preview.sh
+        env:
+          OFFICE_KEY_B64: ${{ secrets.OFFICE_ANDROID_KEY_B64 }}
+          OFFICE_PASSWORD: ${{ secrets.OFFICE_ANDROID_PASSWORD }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: office-android
+          path: OpenSky-Android.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+          overwrite: true
+  release:
+    needs: [windows, android]
+    if: github.repository == 'ebrahumaboelkhier-design/opensky' && github.ref == 'refs/heads/feature/fast-interaction'
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: office-*
+          merge-multiple: true
+      - name: Verify regression and emulator runs for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in {1..80}; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push" > runs.json
+            if jq -e '[.workflow_runs[] | select(.conclusion=="success") | .path] | contains([".github/workflows/fast-interaction.yml",".github/workflows/android-a01.yml"])' runs.json; then exit 0; fi
+            if jq -e '.workflow_runs[] | select((.path==".github/workflows/fast-interaction.yml" or .path==".github/workflows/android-a01.yml") and .status=="completed" and .conclusion!="success")' runs.json >/dev/null; then exit 1; fi
+            sleep 15
+          done
+          exit 1
+      - name: Publish verified pair as a non-latest pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNER: ${{ needs.android.outputs.signer }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="office-b$GITHUB_RUN_NUMBER-${GITHUB_SHA:0:8}"
+          test -s OpenSky-Office-Setup.exe && test -s OpenSky-Android.apk
+          sha256sum OpenSky-Office-Setup.exe OpenSky-Android.apk > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          echo "OpenSky Office • Windows x64 / Android 10+ • $GITHUB_SHA" > notes
+          echo 'نسخة تجربة عامة. مثبّت Windows غير موقّع بشهادة ناشر. لا تفعّل التحكم إلا بعد مراجعة الصلاحيات. لا تحديث تلقائي داخل التطبيق.' >> notes
+          if [[ "$SIGNER" == temporary ]]; then
+            echo 'توقيع Android مؤقت. قد يتطلب التحديث إزالة النسخة السابقة مما يمسح بياناتها المحلية. استخدم ملف اختبار منفصلًا.' >> notes
+          else
+            [[ "$SIGNER" == stable ]]
+            echo 'APK signed with the configured Office preview key.' >> notes
+          fi
+          echo 'Windows pointer trial: launch OpenSky Office.exe with --smooth-pointer. Optional local memory: --workspace-memory.' >> notes
+          gh release create "$tag" --target "$GITHUB_SHA" --title "OpenSky Office • Build $GITHUB_RUN_NUMBER" --notes-file notes --prerelease --latest=false OpenSky-Office-Setup.exe OpenSky-Android.apk SHA256SUMS.txt
+          gh release view "$tag" --json url,isPrerelease,isDraft,assets,targetCommitish > result.json
+          jq -e '.isPrerelease and (.isDraft|not) and ([.assets[].name]|sort==["OpenSky-Android.apk","OpenSky-Office-Setup.exe","SHA256SUMS.txt"])' result.json
+          jq -r '.url, .assets[].url' result.json | tee -a "$GITHUB_STEP_SUMMARY"

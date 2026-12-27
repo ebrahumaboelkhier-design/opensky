@@ -7,6 +7,11 @@ curl --retry 3 -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin
 echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $cache/dist.zip" | sha256sum -c -
 unzip -q "$cache/dist.zip" -d "$cache"
 gradle="$cache/gradle-8.11.1/bin/gradle"
+if [[ ${1:-} == preview ]]; then
+  [[ "$2" =~ ^[1-9][0-9]{0,5}$ ]]
+  "$gradle" --max-workers=2 "-PofficeBuild=$2" :app:testReleaseUnitTest :app:assembleRelease
+  exit 0
+fi
 "$gradle" --max-workers=2 :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
 grep "A04 textVariation" app/build/test-results/testDebugUnitTest/TEST-app.opensky.mobile.PlanTest.xml
 if [[ ${1:-} == emulator ]]; then
