@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Phone(version: Int) {
         var apps by remember { mutableStateOf<List<Entry>?>(null) }
+        var speed by rememberSaveable { mutableStateOf(Speed.NORMAL) }
         var draft by remember { mutableStateOf("") }
         var disclosure by remember { mutableStateOf(false) }
         var picker by remember { mutableStateOf(false) }
@@ -71,7 +72,7 @@ class MainActivity : ComponentActivity() {
         fun launch(entry: Entry, step: Step?=null) {
             choices = emptyList()
             val target = ComponentName.unflattenFromString(entry.id) ?: return
-            if(step!=null && ControlsService.current?.arm(target.packageName,step)!=true) {
+            if(step!=null && ControlsService.current?.arm(target.packageName,step,speed)!=true) {
                 say("التطبيق غير مدعوم أو الخدمة غير مفعّلة")
                 return
             }
@@ -139,6 +140,9 @@ class MainActivity : ComponentActivity() {
                 TextButton(onClick={disclosure=true}){ Text("تحكم") }
                 TextButton(onClick={picker=true},enabled=apps!=null){ Text("التطبيقات والأسماء المختصرة") }
                 }
+                TextButton(onClick={speed=Speed.entries[(speed.ordinal+1)%Speed.entries.size]}) {
+                    Text("حركة المؤشر · ${speed.title}")
+                }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(),reverseLayout=true,verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     items(messages.asReversed()) { (user,msg) ->
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user) Arrangement.Start else Arrangement.End) {
@@ -171,7 +175,7 @@ class MainActivity : ComponentActivity() {
         }
         if(disclosure) AlertDialog(onDismissRequest={disclosure=false},
             title={Text("تحكم اختياري في تطبيق واحد")},
-            text={Text("جرّب افتح الملفات ثم انزل، أو افتح الملفات ثم اضغط بحث. الخدمة تقدر تشوف عناصر الشاشة وتنفذ إجراء. عند طلب التحديد تفحص عناصر التطبيق المختار محليًا دون حفظها. راجع الإطار قبل التأكيد. الإيقاف يلغي الطلب المعلق. لتفعيل الخدمة أو تعطيلها افتح إعدادات تسهيل الاستخدام. لا تدخل أسرارًا أو بيانات دفع.")},
+            text={Text("جرّب افتح الملفات ثم انزل، أو افتح الملفات ثم اضغط بحث. الخدمة تقدر تشوف عناصر الشاشة وتنفذ إجراء. عند طلب التحديد تفحص عناصر التطبيق المختار محليًا دون حفظها. انتظر وصول المؤشر وراجع الهدف قبل التأكيد. الإيقاف يلغي الطلب المعلق. لتفعيل الخدمة أو تعطيلها افتح إعدادات تسهيل الاستخدام. لا تدخل أسرارًا أو بيانات دفع.")},
             confirmButton={TextButton(onClick={
                 disclosure=false
                 runCatching {startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))}

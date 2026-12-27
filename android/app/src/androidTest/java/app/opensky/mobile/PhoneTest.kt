@@ -40,6 +40,7 @@ class PhoneTest {
                     ctx.startActivity(Intent.makeMainActivity(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     val visible = device.wait(Until.hasObject(By.pkg(component.packageName)),3000L)
                     android.util.Log.i("A01Trial","app=$index verb=$verb visible=$visible")
+                    assertTrue("Foreground mismatch for trial $index",visible)
                     device.pressHome()
                 }
             }

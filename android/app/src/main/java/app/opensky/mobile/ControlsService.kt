@@ -5,7 +5,7 @@ import android.app.KeyguardManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Rect
 import android.os.*
 import android.view.*
 import android.view.accessibility.AccessibilityEvent as Event
@@ -20,11 +20,39 @@ class ControlsService : AccessibilityService() {
     private val ticket=Ticket()
     private var request:Pair<String,Step>?=null
     private var panel:View?=null
-    private var border:View?=null
+    private var border:SkyPointer?=null
+    private val journey=Journey()
+    private var flight=0L
+    private var speed=Speed.NORMAL
+    private fun active()=journey.live(SystemClock.elapsedRealtime()) && unlocked()
+    private fun visible(key:Match):Boolean {
+        val (l,t,r,b)=key.bounds
+        val x=l+(r-l)/2
+        val y=t+(b-t)/2
+        val frame=Rect()
+        val bar=panel ?: return false
+        if(!bar.isAttachedToWindow) return false
+        val pos=IntArray(2)
+        bar.getLocationOnScreen(pos)
+        if(y in pos[1] until pos[1]+bar.height) return false
+        return windows.none {
+            it.type!=Window.TYPE_APPLICATION && it.type!=Window.TYPE_ACCESSIBILITY_OVERLAY &&
+                run { it.getBoundsInScreen(frame); frame.contains(x,y) }
+        }
+    }
+    private fun valid(pkg:String,step:Step,target:Target):Boolean {
+        val fresh=scan(pkg,step).singleOrNull() ?: return false
+        return fresh.key==target.key && fresh.node==target.node && visible(fresh.key) && active()
+    }
     private var selected:Target?=null
     private var pending:Target?=null
     private var generation=0
     override fun onServiceConnected(){ current=this }
+    override fun onUnbind(intent:android.content.Intent):Boolean {
+        stop()
+        if(current===this) current=null
+        return super.onUnbind(intent)
+    }
     override fun onInterrupt()=stop()
     override fun onDestroy(){ stop(); if(current===this) current=null; super.onDestroy() }
     override fun onConfigurationChanged(c:Configuration){super.onConfigurationChanged(c);stop()}
@@ -32,6 +60,8 @@ class ControlsService : AccessibilityService() {
         getSystemService(PowerManager::class.java).isInteractive
     fun stop() {
         generation++
+        journey.cancel()
+        border?.clearFlight()
         ticket.cancel()
         timer.removeCallbacksAndMessages(null)
         listOfNotNull(panel,border).forEach { runCatching { wm.removeViewImmediate(it) } }
@@ -41,11 +71,13 @@ class ControlsService : AccessibilityService() {
         stop()
         Toast.makeText(this,message,Toast.LENGTH_SHORT).show()
     }
-    fun arm(pkg:String,step:Step):Boolean {
+    fun arm(pkg:String,step:Step,mode:Speed):Boolean {
         stop()
         if (!unlocked() || pkg in setOf(packageName,"android","com.android.systemui","com.android.settings",
             "com.android.permissioncontroller","com.google.android.permissioncontroller",
             "com.android.packageinstaller","com.google.android.packageinstaller")) return false
+        speed=if(android.animation.ValueAnimator.areAnimatorsEnabled()) mode else Speed.REDUCED
+        journey.arm(SystemClock.elapsedRealtime())
         request=pkg to step
         val id=generation
         timer.postDelayed({ if(id==generation) stop() },30000)
@@ -73,24 +105,37 @@ class ControlsService : AccessibilityService() {
                         if(key==null) { finish("الهدف غير متاح أو غير محدد. لم يتم التنفيذ."); return@setOnClickListener }
                         selected=found.single()
                         val (l,t,r,b)=key.bounds
-                        val mark=View(this@ControlsService).apply {
-                            background=GradientDrawable().apply { setStroke(6,Color.CYAN) }
-                        }
-                        wm.addView(mark,params(r-l,b-t,false).apply {
+                        val target=found.single()
+                        if(!visible(key) || !active()) { finish("الهدف محجوب أو انتهى الطلب");return@setOnClickListener }
+                        isEnabled=false
+                        text="جارٍ التحديد"
+                        val mark=SkyPointer(this@ControlsService)
+                        val token=journey.start(key)
+                        flight=token
+                        wm.addView(mark,params(-1,-1,false).apply {
                             gravity=Gravity.TOP or Gravity.LEFT
-                            flags=flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                            x=l; y=t
+                            softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                         })
                         border=mark
-                        text="تأكيد · ${step.describe()}"
+                        val timeout=Runnable { if(id==generation && token==flight) stop() }
+                        timer.postDelayed(timeout,1800)
+                        mark.fly(Rect(l,t,r,b),speed,{ if(id==generation && token==flight) stop() }) { _,_ ->
+                            if(id==generation && token==flight) {
+                                timer.removeCallbacks(timeout)
+                                if(journey.arrive(token,key) && runCatching { valid(pkg,step,target) }.getOrDefault(false)) {
+                                    text="تأكيد · ${step.describe()}"
+                                    isEnabled=true
+                                } else finish("الهدف اتغير. تم الإلغاء.")
+                            }
+                        }
                     } else {
                         isEnabled=false
-                        if(!ticket.take(found.map{it.key}) || found.single().node!=previous.node) {
+                        if(!journey.take(flight,previous.key) || !ticket.take(found.map{it.key}) || found.single().node!=previous.node || !visible(previous.key) || !active()) {
                             finish("الهدف اتغير. تم الإلغاء."); return@setOnClickListener
                         }
                         val target=found.single()
                         pending=target
-                        if(!target.dispatch { performGlobalAction(GLOBAL_ACTION_BACK) }) {
+                        if(!target.dispatch({ active() && visible(target.key) }) { performGlobalAction(GLOBAL_ACTION_BACK) }) {
                             finish("تعذر التنفيذ. لن أعيد المحاولة."); return@setOnClickListener
                         }
                         timer.postDelayed({
@@ -107,7 +152,7 @@ class ControlsService : AccessibilityService() {
     }
     @Suppress("DEPRECATION")
     private fun scan(pkg:String,step:Step):List<Target> {
-        if (!unlocked()) return emptyList()
+        if (!active()) return emptyList()
         val app=windows.filter { it.type==Window.TYPE_APPLICATION }.singleOrNull() ?: return emptyList()
         if(!app.isActive || !app.isFocused || app.parent!=null) return emptyList()
         val root=rootInActiveWindow ?: return emptyList()
@@ -116,7 +161,7 @@ class ControlsService : AccessibilityService() {
     }
     override fun onAccessibilityEvent(event: Event) {
         val (pkg,step)=request ?: return
-        if(!unlocked()){stop();return}
+        if(!active()){stop();return}
         val sourcePkg=event.packageName?.toString()
         val sent=pending
         if(sent!=null) {
@@ -131,6 +176,11 @@ class ControlsService : AccessibilityService() {
             }
             if(matched) finish("تم رصد الاستجابة")
             else if(changed) finish("تغيّرت النافذة. راجع النتيجة.")
+            return
+        }
+        if(event.eventType==Event.TYPE_WINDOWS_CHANGED && selected!=null) {
+            // Adding our own overlay also changes the window list.
+            if(!runCatching { valid(pkg,step,selected!!) }.getOrDefault(false)) stop()
             return
         }
         if(event.eventType!=Event.TYPE_WINDOW_STATE_CHANGED || sourcePkg==packageName) return

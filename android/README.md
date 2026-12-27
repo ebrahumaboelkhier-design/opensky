@@ -1,4 +1,4 @@
-# OpenSky A02 · phone only
+# OpenSky A03 · phone only
 
 Development ID `app.opensky.mobile.dev`. Open this directory as a Gradle project
 in Android Studio, with JDK 17, Gradle 8.11.1 and Android SDK 35. Min API 29.
@@ -53,3 +53,17 @@ UiAutomation. On two physical phones separately check service activation,
 panel alignment with the keyboard up, rotation, Back, conflicting windows,
 Stop before confirmation and switching apps. Verify no action on cancellation.
 The animated Android pointer belongs to A03.
+
+## A03 local pointer
+
+Cycle حركة المؤشر before opening a target. Normal, fast and reduced motion
+are session choices. Disabled system animations force reduced motion in the
+service. The cyan outline and pointer draw in a non-touchable accessibility
+overlay. Review stays separate. Stop during travel, at arrival and before
+confirmation. No visual event sends input. The original 30 s lifetime includes
+travel and review. A covered center or ambiguous window cancels the step.
+For a physical run on two phones, use dummy targets only. Repeat 30 journeys
+per mode with RTL, zoom, keyboard, rotation, a new dialog, app switch, lock
+and service removal. Check the actual tip and touch passthrough. The emulator
+fixture measures View draw-to-receipt intervals including scheduling, not
+overlay service performance. Intervals above 1.5 refresh periods count as late.

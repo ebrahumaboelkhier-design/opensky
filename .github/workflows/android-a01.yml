@@ -1,4 +1,4 @@
-name: Android A02
+name: Android A03
 on:
   push:
     branches: [feature/fast-interaction]

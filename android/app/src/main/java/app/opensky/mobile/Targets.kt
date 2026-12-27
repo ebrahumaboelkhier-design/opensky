@@ -46,13 +46,13 @@ fun targets(root:Node, app:String, rotation:Int, step:Step):List<Target> {
     return if(visit(root,"0",0)) matches else emptyList()
 }
 
-fun Target.dispatch(back:()->Boolean):Boolean {
+fun Target.dispatch(stillValid:()->Boolean={true},back:()->Boolean):Boolean {
     if(!node.refresh() || node.isPassword || !node.isVisibleToUser || !node.isEnabled) return false
     val rect=Rect().also { node.getBoundsInScreen(it) }
     if(node.packageName?.toString()!=key.app || node.windowId!=key.window ||
         "${node.viewIdResourceName}:${node.className}"!=key.id ||
         listOf(rect.left,rect.top,rect.right,rect.bottom)!=key.bounds ||
-        !eligible(node,rect,key.step,key.path=="0")) return false
+        !eligible(node,rect,key.step,key.path=="0") || !stillValid()) return false
     return when(key.step.action){
         Action.BACK -> back()
         Action.CLICK -> node.performAction(Node.ACTION_CLICK)
