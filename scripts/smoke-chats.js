@@ -62,7 +62,11 @@ async function smoke() {
   await run('document.querySelector("dialog").close()');
   await run('journal.browse("workspace","Studio")');
   await run('journal.browse("chat","Captions")');
-  await run('document.querySelector("footer .pri").click()');
+  // The click closes its own renderer. Return from executeJavaScript first
+  // and observe the actual close through the restore callback below.
+  await run(
+    'setTimeout(() => document.querySelector("footer .pri").click(), 50)',
+  );
   for (let i = 0; i < 100 && !restored; i++) await delay(20);
   assert.equal(restored, 1);
   const client = { ask: async () => {} };

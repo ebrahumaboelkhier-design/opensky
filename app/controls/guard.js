@@ -701,7 +701,7 @@ class Guard {
   async before(
     step,
     check,
-    { requireReview = false, background = false } = {},
+    { requireReview = false, background = false, arrival } = {},
   ) {
     const { signal, observation, capture } = this;
     this.cached = null;
@@ -727,6 +727,7 @@ class Guard {
       click && step.x != null && observation
         ? hit(await (observation.map ??= this.map()), step.x, step.y)
         : null;
+    if (arrival) await arrival;
     signal.throwIfAborted();
     const goal = capture?.goal;
     if (

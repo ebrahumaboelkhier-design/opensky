@@ -2823,15 +2823,15 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
         ({ action }) =>
           action.includes("click") || action === "move" || action === "scroll",
       ));
-  let inputDisplay = usePixels && shared();
+  let inputDisplay = (usePixels || (smoothPointer && mac)) && shared();
   const area = () =>
-    inputDisplay ? monitorPixels(inputDisplay) : shared().bounds;
+    usePixels ? monitorPixels(inputDisplay) : shared().bounds;
   let bounds = compositor ? await driver.monitor() : area();
   const position = inputDisplay ? pointer.cursor : cursor;
   const checkDisplay = () => {
     if (!inputDisplay) return;
     const current = shared();
-    const now = monitorPixels(current);
+    const now = usePixels ? monitorPixels(current) : current.bounds;
     if (
       current.id !== inputDisplay.id ||
       current.scaleFactor !== inputDisplay.scaleFactor ||
@@ -3026,19 +3026,26 @@ async function execute(steps, localOnly, resolveStep, checkCapture, progress) {
     const p =
       s.x != null && (a === "move" || pointerInput) && gridPoint(bounds, s);
     const shown = ownPointer && p ? showPointer(s, p, bounds, signal) : null;
-    // guard.before can itself press a native control. Wait before either path.
-    if (smoothPointer && shown) {
-      await shown;
-      await check();
-      signal.throwIfAborted();
-      checkDisplay();
-    }
-    const before = localOnly
+    // Resolve the observed control during travel. Approval and native press
+    // must both wait for visual arrival and a fresh takeover/display check.
+    const arrival =
+      smoothPointer && shown
+        ? shown.then(async () => {
+            await check();
+            signal.throwIfAborted();
+            checkDisplay();
+          })
+        : null;
+    const review = localOnly
       ? {}
-      : await guard.before(s, check, {
+      : guard.before(s, check, {
           requireReview: !!resolveStep,
           background,
+          arrival,
         });
+    const before = arrival
+      ? (await Promise.all([review, arrival]))[0]
+      : await review;
     if (token !== epoch) throw Error("Cancelled");
     if (windowOnly.active && a === "click" && !before.pressed)
       throw Error(unsupported);

@@ -1189,3 +1189,25 @@ test("open aliases resolve to listed programs and still run without review", () 
     assert.equal(needsReview(step), false, text);
   }
 });
+
+test("R10B arrival gates both approval and native press, even after lookup", async () => {
+  for (const cancel of [true, false]) {
+    const { guard, events } = setup();
+    await guard.observe("before");
+    let finish;
+    const arrival = new Promise((resolve, reject) => {
+      finish = () => (cancel ? reject(Error("Cancelled")) : resolve());
+    });
+    const action = guard.before(click, noop, { arrival });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(events, []);
+    finish();
+    if (cancel) {
+      await assert.rejects(action, /Cancelled/);
+      assert.deepEqual(events, []);
+    } else {
+      assert.equal((await action).pressed, true);
+      assert.deepEqual(events, ["ask", "press"]);
+    }
+  }
+});
