@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -69,7 +70,7 @@ class MainActivity : ComponentActivity() {
             choices = emptyList()
             val target = ComponentName.unflattenFromString(entry.id) ?: return
             try {
-                startActivity(Intent.makeMainActivity(target))
+                startActivity(Intent.makeMainActivity(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 say("طلبت فتح ${entry.label}")
             } catch (_: RuntimeException) {
                 say("تعذر فتح التطبيق. راجع تثبيته وصلاحياته.")
@@ -129,9 +130,9 @@ class MainActivity : ComponentActivity() {
                     }
                     item { Text("اكتب «افتح الحاسبة» أو اختار اسم تطبيق. المحادثة مؤقتة.",color=Color(0xFFB4CEFA)) }
                 }
-                OutlinedTextField(draft,{draft=it.take(160); choices=emptyList()},Modifier.fillMaxWidth(),placeholder={Text("اكتب أمرًا")},maxLines=2)
+                OutlinedTextField(draft,{draft=it.take(160); choices=emptyList()},Modifier.fillMaxWidth().testTag("command"),placeholder={Text("اكتب أمرًا")},maxLines=2)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Button(onClick={submit()},enabled=apps!=null && draft.isNotBlank() && !listening){Text("تنفيذ")}
+                    Button(modifier=Modifier.testTag("submit"),onClick={submit()},enabled=apps!=null && draft.isNotBlank() && !listening){Text("تنفيذ")}
                     OutlinedButton(enabled=!listening,onClick={
                         choices=emptyList()
                         listening=true

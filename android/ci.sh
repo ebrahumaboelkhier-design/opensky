@@ -29,5 +29,6 @@ if [[ ${1:-} == emulator ]]; then
   adb shell settings put global window_animation_scale 0
   adb shell settings put global transition_animation_scale 0
   adb shell settings put global animator_duration_scale 0
-  "$gradle" --max-workers=2 :app:connectedDebugAndroidTest
+  "$gradle" --max-workers=2 -Pandroid.testInstrumentationRunnerArguments.emptyAvd=yes :app:connectedDebugAndroidTest
+  adb logcat -d -s A01Trial:I | grep 'visible=' || echo 'No foreground observations available'
 fi

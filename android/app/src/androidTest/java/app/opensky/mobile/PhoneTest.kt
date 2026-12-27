@@ -5,6 +5,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Rule
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 
 class PhoneTest {
     @Suppress("DEPRECATION")
@@ -19,31 +22,49 @@ class PhoneTest {
                     r.loadLabel(pm).toString(),"تجربة $i")
             }
         assertEquals(10,entries.size)
-        for (entry in entries) {
+        // Only the CI-created empty emulator may dispatch the 30 trial intents.
+        val exercise = InstrumentationRegistry.getArguments().getString("emptyAvd") == "yes" &&
+            android.os.Build.HARDWARE in setOf("ranchu","goldfish")
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        for ((index,entry) in entries.withIndex()) {
             for (verb in listOf("افتح","شغل","open")) {
                 val selected=command.parse("$verb ${entry.alias}",entries).matches.single()
                 assertEquals(entry.id,selected.id)
                 val component=android.content.ComponentName.unflattenFromString(selected.id)!!
                 assertEquals(component,Intent.makeMainActivity(component).resolveActivity(pm))
                 assertTrue(pm.getActivityInfo(component,0).exported)
+                if (exercise) {
+                    val home = android.content.ComponentName(ctx,MainActivity::class.java)
+                    ctx.startActivity(Intent.makeMainActivity(home).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    assertTrue(device.wait(Until.hasObject(By.pkg(ctx.packageName)),8000L))
+                    ctx.startActivity(Intent.makeMainActivity(component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    val visible = device.wait(Until.hasObject(By.pkg(component.packageName)),3000L)
+                    android.util.Log.i("A01Trial","app=$index verb=$verb visible=$visible")
+                    device.pressHome()
+                }
             }
         }
     }
 
+}
+
+class ChatTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
     @Test fun phoneOnly() {
-        val instrumentation=InstrumentationRegistry.getInstrumentation()
-        val ctx=instrumentation.targetContext
-        val device=UiDevice.getInstance(instrumentation)
+        val device=UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
         fun send(text:String) {
-            val field=device.wait(Until.findObject(By.clazz("android.widget.EditText")),10000L)
-            assertNotNull(field)
-            field!!.text=text
-            device.waitForIdle()
-            device.wait(Until.findObject(By.text("تنفيذ")),5000L)!!.click()
+            ui.onNodeWithTag("command").performTextReplacement(text)
+            ui.waitUntil(10000L) {
+                ui.onAllNodes(hasTestTag("submit") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            ui.onNodeWithTag("submit").performClick()
         }
-        ctx.startActivity(Intent.makeMainActivity(android.content.ComponentName(ctx,MainActivity::class.java)))
         send("open missingA01")
-        assertTrue(device.wait(Until.hasObject(By.textContains("مش لاقي")),5000L))
+        ui.onNodeWithText("مش لاقي",substring=true).assertExists()
+        ui.onNodeWithTag("command").performTextReplacement("افتح الإعدادات")
+        ui.onNodeWithText("إيقاف").performClick()
+        ui.onNodeWithTag("submit").assertIsNotEnabled()
         send("افتح الإعدادات")
         assertTrue(device.wait(Until.hasObject(By.pkg("com.android.settings")),10000L))
     }
