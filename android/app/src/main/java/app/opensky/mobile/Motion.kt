@@ -10,14 +10,17 @@ enum class Speed(val title:String) {
 }
 
 data class Point(val x:Float,val y:Float)
-fun arc(a:Point,b:Point,progress:Float):Point {
-    if(progress<=0f) return a
-    if(progress>=1f) return b
+fun arc(a:Point,b:Point,progress:Float):Point = sampleArc(a,b,progress,::Point)
+fun bendLimit(delta:Float)=kotlin.math.abs(delta)*.08f
+
+inline fun <T> sampleArc(a:Point,b:Point,progress:Float,emit:(Float,Float)->T):T {
+    if(progress<=0f) return emit(a.x,a.y)
+    if(progress>=1f) return emit(b.x,b.y)
     val t=progress*progress*(3-2*progress)
     val bend=.32f*t*(1-t)
     val dx=b.x-a.x
     val dy=b.y-a.y
-    return Point(a.x+dx*t-dy*bend,a.y+dy*t+dx*bend)
+    return emit(a.x+dx*t-dy*bend,a.y+dy*t+dx*bend)
 }
 
 // All transitions are serialized on the service main thread.

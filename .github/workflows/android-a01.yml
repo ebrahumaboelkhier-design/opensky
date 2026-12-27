@@ -32,6 +32,7 @@ jobs:
           if [ ! -w /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
           pkg=java/app/opensky/mobile
           tests=android/app/src/androidTest/$pkg
-          sed 's/SkyPointer/ReferencePointer/g' "reference-a04/android/app/src/main/$pkg/SkyPointer.kt" > "$tests/ReferencePointer.kt"
+          sed 's/SkyPointer/ReferencePointer/g;s/=arc(/=referenceArc(/g' "reference-a04/android/app/src/main/$pkg/SkyPointer.kt" > "$tests/ReferencePointer.kt"
+          sed -n '/^fun arc(/,/^}/p' "reference-a04/android/app/src/main/$pkg/Motion.kt" | sed 's/^fun arc(/fun referenceArc(/' >> "$tests/ReferencePointer.kt"
           sed 's/SkyPointer/ReferencePointer/g;s/MotionDeviceTest/BaselineDeviceTest/g;s/A03Stats/A04Stats/g' "$tests/MotionDeviceTest.kt" > "$tests/BaselineDeviceTest.kt"
           bash android/ci.sh emulator ${{ matrix.api }}

@@ -5,6 +5,16 @@ import org.junit.Test
 
 class MotionTest {
     private val key=Match("example",7,0,"0/1","button",listOf(10,20,100,90),Step(Action.CLICK,"بحث"))
+    @Test fun arcStaysInsideDamageBounds(){
+        val points=listOf(Point(0f,0f),Point(1080f,0f),Point(0f,2400f),Point(1080f,2400f),Point(300f,580f))
+        for(a in points) for(b in points) for(i in 0..100){
+            val xPad=bendLimit(a.y-b.y)+.001f
+            val yPad=bendLimit(a.x-b.x)+.001f
+            val p=arc(a,b,i/100f)
+            assertTrue(p.x>=minOf(a.x,b.x)-xPad && p.x<=maxOf(a.x,b.x)+xPad)
+            assertTrue(p.y>=minOf(a.y,b.y)-yPad && p.y<=maxOf(a.y,b.y)+yPad)
+        }
+    }
     @Test fun cancelAndRetarget() {
         val gate=Journey()
         val first=gate.start(key)

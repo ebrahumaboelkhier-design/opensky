@@ -1790,4 +1790,4 @@ headset presence and service connection. Open it again for a new snapshot.
 Manage optional control through the existing disclosure and Android settings.
 An interrupted recognition request discards its result. Screen off clears
 pending review and draft state. The pointer reuses a density-specific sprite
-and uses the frame clock while retaining real elapsed time for measurements.
+and clips direct draws to the arc and target using elapsed time for progress.
