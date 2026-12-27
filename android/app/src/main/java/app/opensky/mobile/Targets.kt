@@ -7,6 +7,25 @@ import android.view.accessibility.AccessibilityNodeInfo as Node
 
 data class Target(val key:Match, val node:Node)
 
+private fun eligible(n:Node, rect:Rect, step:Step, root:Boolean):Boolean {
+    val labels by lazy {
+        listOfNotNull(n.contentDescription,n.hintText,if(n.isEditable) null else n.text)
+            .map { normalized(it.toString()) }.filter { it.isNotEmpty() }
+    }
+    val actions by lazy { n.actionList.map { it.id } }
+    return n.isEnabled && !rect.isEmpty && when(step.action){
+        Action.BACK -> root
+        Action.UP -> n.isScrollable && Node.ACTION_SCROLL_BACKWARD in actions
+        Action.DOWN -> n.isScrollable && Node.ACTION_SCROLL_FORWARD in actions
+        Action.CLICK -> n.isClickable && !n.isEditable && !n.isCheckable &&
+            Node.ACTION_CLICK in actions && labels.isNotEmpty() && labels.all { it==step.label }
+        Action.DRAFT -> n.isEditable && n.isFocused && Node.ACTION_SET_TEXT in actions &&
+            (n.inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION)) == InputType.TYPE_CLASS_TEXT &&
+            labels.isNotEmpty() && labels.all { it==step.label } &&
+            (n.isShowingHintText || n.text.isNullOrEmpty())
+    }
+}
+
 fun targets(root:Node, app:String, rotation:Int, step:Step):List<Target> {
     val matches=mutableListOf<Target>()
     var remaining=450
@@ -15,23 +34,7 @@ fun targets(root:Node, app:String, rotation:Int, step:Step):List<Target> {
         if (!n.isVisibleToUser) return true
         if (n.isPassword || n.packageName?.toString()!=app) return false
         val rect=Rect().also { n.getBoundsInScreen(it) }
-        val labels by lazy {
-            listOfNotNull(n.contentDescription,n.hintText,if(n.isEditable) null else n.text)
-                .map { normalized(it.toString()) }.filter { it.isNotEmpty() }
-        }
-        val actions by lazy { n.actionList.map { it.id } }
-        val eligible=n.isEnabled && !rect.isEmpty && when(step.action){
-            Action.BACK -> depth==0
-            Action.UP -> n.isScrollable && Node.ACTION_SCROLL_BACKWARD in actions
-            Action.DOWN -> n.isScrollable && Node.ACTION_SCROLL_FORWARD in actions
-            Action.CLICK -> n.isClickable && !n.isEditable && !n.isCheckable &&
-                Node.ACTION_CLICK in actions && labels.isNotEmpty() && labels.all { it==step.label }
-            Action.DRAFT -> n.isEditable && n.isFocused && Node.ACTION_SET_TEXT in actions &&
-                (n.inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION)) == InputType.TYPE_CLASS_TEXT &&
-                labels.isNotEmpty() && labels.all { it==step.label } &&
-                (n.isShowingHintText || n.text.isNullOrEmpty())
-        }
-        if(eligible) matches.add(Target(Match(app,n.windowId,rotation,path,
+        if(eligible(n,rect,step,depth==0)) matches.add(Target(Match(app,n.windowId,rotation,path,
             "${n.viewIdResourceName}:${n.className}",listOf(rect.left,rect.top,rect.right,rect.bottom),step),n))
         if(matches.size>1 || n.childCount>remaining) return false
         for(i in 0 until n.childCount) {
@@ -45,6 +48,11 @@ fun targets(root:Node, app:String, rotation:Int, step:Step):List<Target> {
 
 fun Target.dispatch(back:()->Boolean):Boolean {
     if(!node.refresh() || node.isPassword || !node.isVisibleToUser || !node.isEnabled) return false
+    val rect=Rect().also { node.getBoundsInScreen(it) }
+    if(node.packageName?.toString()!=key.app || node.windowId!=key.window ||
+        "${node.viewIdResourceName}:${node.className}"!=key.id ||
+        listOf(rect.left,rect.top,rect.right,rect.bottom)!=key.bounds ||
+        !eligible(node,rect,key.step,key.path=="0")) return false
     return when(key.step.action){
         Action.BACK -> back()
         Action.CLICK -> node.performAction(Node.ACTION_CLICK)

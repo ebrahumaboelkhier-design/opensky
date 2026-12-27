@@ -1,4 +1,4 @@
-# OpenSky A01 · phone only
+# OpenSky A02 · phone only
 
 Development ID `app.opensky.mobile.dev`. Open this directory as a Gradle project
 in Android Studio, with JDK 17, Gradle 8.11.1 and Android SDK 35. Min API 29.
@@ -28,3 +28,28 @@ that CI mode against a personal device.
 
 No desktop pairing, accessibility service, always-on microphone or cursor is
 part of A01. See the [unified plan](../docs/office/OpenSky_Unified_Plan_AR.md).
+
+## A02 optional controls
+
+Open تحكم, read the disclosure and enable OpenSky manually in Android
+Accessibility settings on a test phone. Return there to disable it.
+Opening apps alone still works without access. Use only non-sensitive test
+screens. Try one of these requests with a matching local app label or alias.
+
+- `افتح الملفات ثم انزل` or `افتح الملفات ثم اطلع`
+- `افتح الملفات ثم اضغط بحث` for a unique accessible button
+- `افتح الملفات ثم ارجع`
+- `افتح الملاحظات ثم اكتب عنوان = تجربة` for an empty, focused plain text field
+  with the matching hint. A host app may auto-save edits.
+
+Tap تحديد, check the outlined target, then تأكيد to authorize one attempt.
+إيقاف cancels pending work, including after preview. It cannot undo a sent
+action. The request expires after 30 seconds. Missing or ambiguous targets
+require a fresh command. Inspect the result when feedback is uncertain.
+No gesture fallback, unattended chain or send command is provided.
+
+The debug fixture exercises the node resolver and dispatcher through
+UiAutomation. On two physical phones separately check service activation,
+panel alignment with the keyboard up, rotation, Back, conflicting windows,
+Stop before confirmation and switching apps. Verify no action on cancellation.
+The animated Android pointer belongs to A03.
