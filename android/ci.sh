@@ -31,7 +31,11 @@ if [[ ${1:-} == emulator ]]; then
   adb shell settings put global transition_animation_scale 0
   adb shell settings put global animator_duration_scale 0
   adb logcat -c
-  "$gradle" --max-workers=2 -Pandroid.testInstrumentationRunnerArguments.emptyAvd=yes :app:connectedDebugAndroidTest
+  "$gradle" --max-workers=2 -Pandroid.testInstrumentationRunnerArguments.emptyAvd=yes :app:connectedDebugAndroidTest || {
+    adb logcat -d -s A03Stats:I || true
+    grep -h -A8 '<failure' app/build/outputs/androidTest-results/connected/debug/*.xml || true
+    exit 1
+  }
   adb logcat -d -s A03Stats:I | grep "A03Stats:"
   adb logcat -d -s A01Trial:I | grep "visible=" >"$cache/trials"
   cat "$cache/trials"

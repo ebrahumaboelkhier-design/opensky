@@ -73,7 +73,7 @@ class MotionDeviceTest {
             for(delay in listOf(0L,110L)) {
                 val stopped=CountDownLatch(1)
                 scenario.onActivity {
-                    view.fly(target(0),Speed.NORMAL,{failed.incrementAndGet()}) { _,_->stale.incrementAndGet() }
+                    view.fly(target(if(delay==0L) 0 else 1),Speed.NORMAL,{failed.incrementAndGet()}) { _,_->stale.incrementAndGet() }
                     view.postDelayed({
                         val start=SystemClock.elapsedRealtimeNanos()
                         view.clearFlight()
@@ -82,11 +82,40 @@ class MotionDeviceTest {
                     },delay)
                 }
                 assertTrue(stopped.await(5,TimeUnit.SECONDS))
+                assertEquals("Unexpected receipt during cancel at $delay",0,stale.get())
+                assertEquals("Target rejected at $delay",0,failed.get())
             }
+            // ActivityScenario may wait for main-loop idle. Schedule the turn
+            // from the same UI callback as departure, not after an idle wait.
+            val redirected=CountDownLatch(1)
             scenario.onActivity {
-                view.fly(target(1),Speed.NORMAL,{failed.incrementAndGet()}) { _,_->stale.incrementAndGet() }
+                view.fly(target(0),Speed.NORMAL,{failed.incrementAndGet()}) { _,_->stale.incrementAndGet() }
+                view.postDelayed({
+                    view.fly(target(1),Speed.NORMAL,{failed.incrementAndGet();redirected.countDown()}) { _,_->redirected.countDown() }
+                },65L)
             }
-            SystemClock.sleep(65)
+            assertTrue(redirected.await(5,TimeUnit.SECONDS))
+            assertEquals("Superseded flight acknowledged",0,stale.get())
+            assertEquals("Target rejected during redirect",0,failed.get())
+            // Cancel a visual receipt already scheduled for the next frame.
+            val cancelled=CountDownLatch(1)
+            scenario.onActivity {
+                val observer=object:android.view.ViewTreeObserver.OnDrawListener {
+                    var once=false
+                    override fun onDraw(){
+                        if(once)return
+                        once=true
+                        view.postOnAnimation {
+                            view.viewTreeObserver.removeOnDrawListener(this)
+                            view.clearFlight()
+                            cancelled.countDown()
+                        }
+                    }
+                }
+                view.viewTreeObserver.addOnDrawListener(observer)
+                view.fly(target(1),Speed.REDUCED,{failed.incrementAndGet()}) { _,_->stale.incrementAndGet() }
+            }
+            assertTrue(cancelled.await(5,TimeUnit.SECONDS))
             for(mode in Speed.entries) {
                 val samples=mutableListOf<Long>()
                 var late=0
@@ -102,13 +131,13 @@ class MotionDeviceTest {
                         }
                     }
                     assertTrue(done.await(5,TimeUnit.SECONDS))
-                    assertEquals(0,failed.get())
+                    assertEquals("Invalid target $mode $i",0,failed.get())
                 }
                 assertEquals(30,samples.size)
                 samples.sort()
                 Log.i("A03Stats","mode=$mode n=30 p50Ms=${samples[14]} p95Ms=${samples[28]} maxMs=${samples.last()} lateIntervals=$late intervals=$intervals drawNs=$drawNs")
             }
-            assertEquals(0,stale.get())
+            assertEquals("Receipt after cancellation",0,stale.get())
         }
     }
 }
