@@ -46,10 +46,13 @@ for (let i = 0; i < 360000; i++) v.push(noise[i % noise.length]);
 assert.equal(recognitions, 0);
 v.close();
 const times = [];
+const { Guard } = require("../app/controls/guard");
+const guard = new Guard({ access: { close() {} } });
 const pcm = new ArrayBuffer(640);
 const capture = new VoiceSession();
 for (let i = 0; i < 330; i++) {
   const id = capture.begin();
+  const before = guard.signal;
   capture.ready(id, 16000);
   let end;
   const h = new HandsFree(
@@ -58,6 +61,7 @@ for (let i = 0; i < 330; i++) {
       stop: () => {
         h.close();
         capture.stop();
+        guard.reset(false, { keepWarm: false });
         end = performance.now();
       },
     },
@@ -65,6 +69,7 @@ for (let i = 0; i < 330; i++) {
   );
   const start = performance.now();
   h.accept("وقف");
+  assert.equal(before.aborted, true);
   assert.ok(!capture.accept(id, "mic", pcm));
   if (i >= 30) times.push(end - start);
 }

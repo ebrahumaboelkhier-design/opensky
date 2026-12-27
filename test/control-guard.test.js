@@ -1211,3 +1211,35 @@ test("R10B arrival gates both approval and native press, even after lookup", asy
     }
   }
 });
+
+test("R10C: spoken Stop or correction prevents a pending click even after a late arrival", async () => {
+  const { HandsFree } = require("../app/hands-free");
+  const { spokenStop } = require("../app/languages");
+  for (const phrase of ["وقف", "لا قصدي افتح Chrome"]) {
+    const { guard, events } = setup();
+    await guard.observe("before");
+    const flight = Promise.withResolvers();
+    const pending = guard.before(click, noop, { arrival: flight.promise });
+    await new Promise((resolve) => setImmediate(resolve));
+    const next = [];
+    const voice = new HandsFree(
+      {
+        stopWord: spokenStop,
+        blocked: () => false,
+        stop: () => {
+          voice.close();
+          guard.reset();
+        },
+        interrupt: () => guard.reset(),
+        command: (text) => next.push(text),
+      },
+      "continuous",
+    );
+    voice.accept(phrase);
+    flight.resolve();
+    await assert.rejects(pending, { name: "AbortError" });
+    assert.deepEqual(events, []);
+    assert.deepEqual(next, phrase === "وقف" ? [] : ["افتح Chrome"]);
+    voice.close();
+  }
+});
