@@ -33,5 +33,5 @@ jobs:
           pkg=java/app/opensky/mobile
           tests=android/app/src/androidTest/$pkg
           sed 's/SkyPointer/ReferencePointer/g' "reference-a04/android/app/src/main/$pkg/SkyPointer.kt" > "$tests/ReferencePointer.kt"
-          sed 's/SkyPointer/ReferencePointer/g;s/MotionDeviceTest/BaselineDeviceTest/g;s/A03Stats/A04Base/g' "$tests/MotionDeviceTest.kt" > "$tests/BaselineDeviceTest.kt"
+          sed 's/SkyPointer/ReferencePointer/g;s/MotionDeviceTest/BaselineDeviceTest/g;s/A03Stats/A04Stats/g' "$tests/MotionDeviceTest.kt" > "$tests/BaselineDeviceTest.kt"
           bash android/ci.sh emulator ${{ matrix.api }}

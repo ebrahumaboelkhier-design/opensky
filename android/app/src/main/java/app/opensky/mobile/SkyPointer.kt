@@ -71,7 +71,10 @@ class SkyPointer(context:Context): FrameLayout(context) {
     private val cursor=object:View(context){
         override fun onDraw(c:Canvas){ drawCursor(c) }
     }
-    private val advance=Runnable { if(moving && initialized) position(SystemClock.uptimeMillis()) }
+    private val frames=android.view.Choreographer.getInstance()
+    private val advance=android.view.Choreographer.FrameCallback { frameNs ->
+        if(moving && initialized) position(frameNs/1_000_000L)
+    }
     init {
         setWillNotDraw(false)
         importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -79,7 +82,7 @@ class SkyPointer(context:Context): FrameLayout(context) {
         addView(cursor,LayoutParams(radius*2,radius*2,android.view.Gravity.TOP or android.view.Gravity.LEFT))
     }
     fun clearFlight(){
-        removeCallbacks(advance)
+        frames.removeFrameCallback(advance)
         serial++;receipt=null;invalid=null;moving=false;initialized=false
         cursor.invalidate()
         invalidate()
@@ -141,8 +144,8 @@ class SkyPointer(context:Context): FrameLayout(context) {
         c.scale(if(end.x>width-22*d) -1f else 1f,if(end.y>height-25*d) -1f else 1f)
         c.drawBitmap(sprite,-2*d,-2*d,filter)
         c.restore()
-        removeCallbacks(advance)
-        if(!arrived) postOnAnimation(advance)
+        frames.removeFrameCallback(advance)
+        if(!arrived) frames.postFrameCallback(advance)
         else if(receipt!=null) postOnAnimation {
             if(serial!=id || !isAttachedToWindow) return@postOnAnimation
             val callback=receipt

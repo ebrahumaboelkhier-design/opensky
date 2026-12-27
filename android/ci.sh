@@ -49,17 +49,29 @@ if [[ ${1:-} == emulator ]]; then
     args+=("-Pandroid.testInstrumentationRunnerArguments.class=$suite")
   fi
   adb logcat -c
+  # Stream just these synthetic counters so the baseline cannot roll out
+  # of the device log buffer during the 30 launch trials.
+  adb logcat -s A04Stats:I A03Stats:I A01Trial:I >"$cache/stats" &
+  logger=$!
+  trap 'kill "$logger" "$pid" 2>/dev/null || true; rm -rf "$cache"' EXIT
   "$gradle" --max-workers=2 "${args[@]}" -Pandroid.testInstrumentationRunnerArguments.emptyAvd=yes :app:connectedDebugAndroidTest || {
-    adb logcat -d -s A03Stats:I || true
+    cat "$cache/stats"
     grep -h -A8 '<failure' app/build/outputs/androidTest-results/connected/debug/*.xml || true
     exit 1
   }
-  adb logcat -d -s A03Stats:I | grep "A03Stats:"
+  show_motion() {
+    local tag=$1
+    grep -E "$tag *:" "$cache/stats"
+    for mode in OUTLINE NORMAL FAST REDUCED; do
+      grep -Eq "$tag *: mode=$mode n=30 " "$cache/stats"
+    done
+  }
+  show_motion A03Stats
   if [[ -f app/src/androidTest/java/app/opensky/mobile/BaselineDeviceTest.kt ]]; then
-    adb logcat -d -s A04Base:I | grep "A04Base:"
+    show_motion A04Stats
   fi
   if [[ "$api" == 35 ]]; then exit 0; fi
-  adb logcat -d -s A01Trial:I | grep "visible=" >"$cache/trials"
+  grep -E "A01Trial *: .*visible=" "$cache/stats" >"$cache/trials"
   cat "$cache/trials"
   test "$(grep -c "visible=true" "$cache/trials")" -eq 30
   test "$(wc -l <"$cache/trials")" -eq 30
