@@ -1687,3 +1687,20 @@ new requests omit the pinned fact, and that reopening protected storage
 recovers the saved data. This does not retract earlier provider requests.
 The [branch workflow](.github/workflows/fast-interaction.yml) also runs
 the default desktop and workspace chat smoke checks on virtual X11.
+
+## F04 R10A and Android A01
+
+Run `npm start -- . --r10-test` from source for a fresh test profile. Do not
+combine it with a real profile or credentials. Run
+`node scripts/r10-report.js --r10-test > /tmp/opensky-run.json` from a clean
+checkout, passing the same feature switches as used in the test. This produces
+a checklist with the Git revision and system information of the reporting host.
+Use a fresh output filename per run. Fill in display scale, GPU, microphone,
+model and measured evidence yourself. Pending cases do not count as passes.
+
+The [baseline](docs/office/R10A-baseline.md) separates simulations from live
+tests. The [phone project](android/README.md) has independent command handling
+and a disabled PC tab. A01 dispatches exact matches to exported launcher
+activities. A spoken result is a draft until submitted. No pairing is needed.
+
+See the [unified work and acceptance plan](docs/office/OpenSky_Unified_Plan_AR.md).

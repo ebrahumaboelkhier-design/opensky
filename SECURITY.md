@@ -478,3 +478,17 @@ committed together. R7 verification and cancellation rules still apply.
 Opening a recovery panel, graph node or demonstration draft never submits
 provider input. The recovery command requires explicit bar submission and
 existing TASK-7 checks.
+
+### Office fork · R10A and Android A01
+
+Use synthetic data in `--r10-test`. Electron uses new temporary user, session,
+log and crash directories, with update checks disabled. This profile is not
+an OS sandbox. Desktop input, network, environment variables, OS credentials
+and other applications can still be real. Close the app before cleaning up
+the test directory. Use a disposable account for end-to-end work.
+
+A01 reads launchable app labels on device. Only aliases persist in local
+preferences. The displayed conversation is transient. Android's external
+speech recognizer may use a remote service despite the offline preference.
+Review the transcript before launch. Use typing if speech should stay private.
+No custom network service, background recording or PC pairing is enabled.

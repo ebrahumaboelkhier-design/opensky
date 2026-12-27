@@ -1,0 +1,30 @@
+# OpenSky A01 · phone only
+
+Development ID `app.opensky.mobile.dev`. Open this directory as a Gradle project
+in Android Studio, with JDK 17, Gradle 8.11.1 and Android SDK 35. Min API 29.
+Keep the repository layout so that `../shared/mobile/commands.tsv` is available.
+The generated debug APK is not a signed release for distribution.
+
+From the repo root, `bash android/ci.sh` downloads and checksum-checks the
+Gradle distribution and builds debug and test APKs and runs unit tests.
+For a disposable Linux CI runner with KVM, Android command-line tools, emulator
+and SDK licenses configured, use `bash android/ci.sh emulator` with no other
+devices attached. It erases only its newly created temporary AVD. Never run
+that CI mode against a personal device.
+
+## Manual checks
+
+1. Launch the app, check هاتفي is selected and الكمبيوتر is unavailable.
+2. Type افتح الحاسبة or open calculator. On devices with another label,
+   select التطبيقات والأسماء المختصرة and enter a local alias. Test aliases
+   with two matching apps and cancel the chooser. Empty aliases clear a name.
+3. Type افتح missingA01 and check that the app offers the list without opening
+   a substitute. A successful dispatch is described as a request only.
+4. Tap اضغط وتكلّم and speak Egyptian Arabic. Review the transcript before
+   تنفيذ. Cancel the system dialog with Back. If the recognizer is unavailable
+   or denied, text still works. Check إيقاف clears the pending draft.
+5. Repeat on two physical devices, recording app label, command, actual foreground
+   package, ambiguity or refusal. Do not log private dictation or account data.
+
+No desktop pairing, accessibility service, always-on microphone or cursor is
+part of A01. See the [unified plan](../docs/office/OpenSky_Unified_Plan_AR.md).

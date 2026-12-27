@@ -2,7 +2,7 @@
 
 ## Office fork · fast interaction
 
-Branch `feature/fast-interaction` at `aa6dcb4` (F04 R9), compared with
+Branch `feature/fast-interaction` after F04 R9, compared with
 `main` at `987c88b`. The sections below this branch plan track upstream.
 Use [PRODUCT.md](PRODUCT.md) for switches and behavior and
 [SECURITY.md](SECURITY.md) for data handling. These features are opt-in.
@@ -28,6 +28,21 @@ and R8 with identical synthetic data (10,000 Arabic events, mock keystore)
 gave median first searches of 490.16 and 467.94 ms. The median of the
 three warm-search medians fell from 110.33 to 0.12 ms. Keep cold start,
 memory and real keystore costs separate from repeated word searches.
+
+### F04 R10A and Android A01 · parallel development
+
+Start with the [unified plan in Arabic](docs/office/OpenSky_Unified_Plan_AR.md).
+Desktop testing and the native mobile client now proceed in parallel.
+The Android client is phone-first. Pairing starts after local controls have
+been validated. There is no remote control in A01.
+
+- [x] Desktop test profile, update suppression, shared phrase checks and
+  [50-case baseline inventory](docs/office/R10A-baseline.md).
+- [x] A01 debug build with local chat and recognition drafts. Unit tests for
+  duplicate names and missing apps. See [build notes](android/README.md).
+- [ ] Physical device checks, actual speech quality and repeatable launch
+  measurements. In R10B resolve pointer takeover behavior before enabling
+  new motion. A02 should validate the target before A03 visual feedback.
 
 ### F04 R9 — stabilization
 
