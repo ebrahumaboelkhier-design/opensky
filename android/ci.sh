@@ -10,10 +10,14 @@ gradle="$cache/gradle-8.11.1/bin/gradle"
 "$gradle" --max-workers=2 :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
 if [[ ${1:-} == emulator ]]; then
   export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+  export ANDROID_AVD_HOME="$cache/avd"
+  mkdir -p "$ANDROID_AVD_HOME"
   image='system-images;android-30;default;x86_64'
   sdkmanager "$image" >/dev/null
-  echo no | avdmanager create avd -n skyTest -k "$image" --force
-  emulator -avd skyTest -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -wipe-data >"$cache/emulator.log" 2>&1 &
+  avdmanager create avd --device pixel_4 -n skytest -k "$image" --force </dev/null
+  test -s "$ANDROID_AVD_HOME/skytest.ini"
+  emulator -list-avds
+  emulator -avd skytest -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -wipe-data >"$cache/emulator.log" 2>&1 &
   pid=$!
   trap 'kill "$pid" 2>/dev/null || true; rm -rf "$cache"' EXIT
   for i in {1..100}; do
@@ -22,5 +26,8 @@ if [[ ${1:-} == emulator ]]; then
     sleep 3
   done
   adb shell input keyevent 82
+  adb shell settings put global window_animation_scale 0
+  adb shell settings put global transition_animation_scale 0
+  adb shell settings put global animator_duration_scale 0
   "$gradle" --max-workers=2 :app:connectedDebugAndroidTest
 fi

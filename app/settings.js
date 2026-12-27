@@ -694,6 +694,8 @@ const pages = {
     ];
   },
   updates() {
+    if (prefs.updatesDisabled)
+      return [row("OpenSky R10 · " + prefs.version, "", "")];
     return [
       row("Opensky " + prefs.version, prefs.updateProgress, ""),
       prefs.packaged &&

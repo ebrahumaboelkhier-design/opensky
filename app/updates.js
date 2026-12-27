@@ -117,6 +117,7 @@ class Updates {
     shell,
     busy,
     beforeRestart,
+    disabled = false,
     request = fetch,
     platform = process.platform,
     arch = process.arch,
@@ -133,6 +134,7 @@ class Updates {
       shell,
       busy,
       beforeRestart,
+      disabled,
       request,
       platform,
       arch,
@@ -149,7 +151,7 @@ class Updates {
   // asks GitHub, nothing is sent.
   schedule(choice) {
     this.close();
-    this.enabled = choice === true && this.app.isPackaged;
+    this.enabled = !this.disabled && choice === true && this.app.isPackaged;
     if (this.updater) this.updater.autoInstallOnAppQuit = this.enabled;
     if (!this.enabled) return;
     this.launchTimer = setTimeout(() => this.check(false), 30000);
@@ -163,7 +165,7 @@ class Updates {
     clearInterval(this.timer);
   }
   shouldTell(choice) {
-    return typeof choice !== "boolean" && this.app.isPackaged;
+    return !this.disabled && typeof choice !== "boolean" && this.app.isPackaged;
   }
   // What the bar can mention when it has nothing else to say.
   propose(update) {
@@ -174,11 +176,13 @@ class Updates {
     this.offer = null;
   }
   page(update = this.offer) {
+    if (this.disabled) return;
     return this.shell.openExternal(
       github + (update ? "/tag/v" + update.version : ""),
     );
   }
   async latest() {
+    if (this.disabled) return;
     const response = await this.request(catalog, {
       headers: {
         Accept: "application/vnd.github+json",
@@ -209,6 +213,7 @@ class Updates {
   // A daily check is quiet: it downloads the update and leaves an offer.
   // Someone who asks while that runs joins it instead of starting another.
   async check(manual = true) {
+    if (this.disabled) return;
     if (this.checking) {
       if (!manual || !this.quiet) return;
       this.quiet = false;
@@ -292,6 +297,7 @@ class Updates {
   }
   // Only a press on Restart gets here. The offer may be older than the task.
   async restart() {
+    if (this.disabled) return;
     if (!this.ready) return;
     if (this.busy())
       return await this.confirm(
@@ -321,6 +327,7 @@ class Updates {
     else this.progress(text, percent);
   }
   async download(update) {
+    if (this.disabled) return;
     if (!this.updater) {
       const engine = (this.updater = this.engine());
       engine.autoDownload = false;

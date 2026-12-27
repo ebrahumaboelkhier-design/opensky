@@ -39,6 +39,7 @@ const {
 // browser and GPU process start on X11, with the original environment intact.
 if (needsX11Relaunch(process.env, process.argv, process.platform))
   return relaunchX11(app);
+const r10Profile = require("./r10-profile").testProfile(app, process.argv);
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -922,6 +923,7 @@ const permissionState = () =>
   );
 const login = new Login({ app });
 const updates = new Updates({
+  disabled: !!r10Profile,
   tr,
   app,
   shell,
@@ -1065,13 +1067,16 @@ function settings() {
       languages: languageCatalog(),
     };
   // A broken autostart path must not stop the rest of Settings from loading.
-  const loginStatus = login.status();
+  const loginStatus = r10Profile
+    ? { enabled: false, available: false }
+    : login.status();
   const connection = provider();
   return {
     chatsEnabled: !!memory,
     version: app.getVersion(),
     packaged: app.isPackaged,
-    automaticUpdates: config.automaticUpdates !== false,
+    updatesDisabled: !!r10Profile,
+    automaticUpdates: !r10Profile && config.automaticUpdates !== false,
     updatesItself: updates.installs(),
     updateProgress,
     provider: connection,
@@ -1159,6 +1164,7 @@ handle("account", (login) => account(login === true));
 handle("checkUpdates", checkForUpdates);
 handle("startAtLogin", (enabled) => {
   if (typeof enabled !== "boolean") throw Error("Choose on or off.");
+  if (r10Profile) return;
   login.set(enabled);
   refreshSettings();
   return settings();
@@ -5293,8 +5299,8 @@ else
       powerMonitor.on("lock-screen", suspend);
       powerMonitor.on("suspend", suspend);
     }
-    startedAtLogin = login.launchedAtLogin();
-    if (!waylandOnly) login.repair();
+    startedAtLogin = !r10Profile && login.launchedAtLogin();
+    if (!waylandOnly && !r10Profile) login.repair();
     const systemLanguages = app.getPreferredSystemLanguages();
     locale = language(systemLanguages[0] || app.getLocale());
     expectLanguages(systemLanguages);
