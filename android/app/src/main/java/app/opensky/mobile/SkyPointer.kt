@@ -15,47 +15,23 @@ import kotlin.math.hypot
 // never receives touches. A receipt only unlocks the separate review button.
 class SkyPointer(context:Context): View(context) {
     private val d=resources.displayMetrics.density
-    private val pen=Paint(Paint.ANTI_ALIAS_FLAG)
+    // Reuse immutable paint styles. Keep the arrow vector-sharp at any density.
+    private val outline=Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style=Paint.Style.STROKE
+        strokeWidth=2*d
+        color=Color.rgb(52,199,255)
+    }
+    private val edge=Paint(outline).apply {strokeJoin=Paint.Join.ROUND;color=Color.WHITE}
+    private val shadow=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=0x55000000}
+    private val fill=Paint(Paint.ANTI_ALIAS_FLAG).apply {color=Color.rgb(41,176,255)}
     private val arrow=Path().apply {
         moveTo(0f,0f);lineTo(4*d,22*d);lineTo(9*d,15*d)
         lineTo(19*d,14*d);close()
     }
-    // Rasterize the three arrow layers once, retaining a transparent stroke margin.
-    private val sprite=android.graphics.Bitmap.createBitmap(kotlin.math.ceil(25*d).toInt(),
-        kotlin.math.ceil(30*d).toInt(),android.graphics.Bitmap.Config.ARGB_8888).also {
-        val canvas=Canvas(it)
-        canvas.translate(2*d,4*d)
-        pen.color=0x55000000
-        canvas.drawPath(arrow,pen)
-        canvas.translate(0f,-2*d)
-        pen.color=Color.rgb(41,176,255)
-        canvas.drawPath(arrow,pen)
-        pen.style=Paint.Style.STROKE
-        pen.strokeJoin=Paint.Join.ROUND
-        pen.strokeWidth=2*d
-        pen.color=Color.WHITE
-        canvas.drawPath(arrow,pen)
-        pen.color=Color.rgb(52,199,255)
-    }
-    private val filter=Paint(Paint.FILTER_BITMAP_FLAG)
     private val screen=IntArray(2)
     private val bounds=RectF()
     private val tip=android.graphics.PointF()
     private var hasTip=false
-    private val damage=Rect()
-    // The arc bows at most 0.32 * 0.25 times the perpendicular distance.
-    // Include both ends, the whole target and the mirrored arrow plus stroke.
-    private fun clipFlight() {
-        val padX=bendLimit(origin.y-end.y)+28*d
-        val padY=bendLimit(origin.x-end.x)+28*d
-        RectF(bounds).apply {
-            union(origin.x,origin.y)
-            inset(-padX,-padY)
-            roundOut(damage)
-        }
-        damage.intersect(0,0,width,height)
-        clipBounds=damage
-    }
     private var origin=Point(0f,0f)
     private var end=origin
     private var serial=0L
@@ -78,7 +54,7 @@ class SkyPointer(context:Context): View(context) {
     private var offsetY=0
     init { importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO; isClickable=false }
     fun clearFlight(){
-        serial++;receipt=null;invalid=null;moving=false;clipBounds=null;invalidate()
+        serial++;receipt=null;invalid=null;moving=false;invalidate()
     }
     override fun onDetachedFromWindow(){clearFlight();super.onDetachedFromWindow()}
     fun fly(rect:Rect,mode:Speed,failed:()->Unit,done:(Long,Int)->Unit) {
@@ -106,7 +82,6 @@ class SkyPointer(context:Context): View(context) {
             origin=if(hasTip) Point(tip.x,tip.y) else Point((end.x+64*d).coerceAtMost(width-1f),(end.y+80*d).coerceAtMost(height-1f))
             duration=speed.ms(hypot(origin.x-end.x,origin.y-end.y)/d)
             initialized=true
-            clipFlight()
         }
         if(offsetX!=screen[0] || offsetY!=screen[1]) {
             post { if(id==serial) invalid?.invoke() };return
@@ -115,18 +90,18 @@ class SkyPointer(context:Context): View(context) {
         if(last>0){intervals++;drawSpanNs+=now-last}
         if(last>0 && now-last>lateNs) late++
         last=now
-        sampleArc(origin,end,progress){px,py ->
+        sampleArc(origin,end,progress) { px,py ->
             tip.set(px.coerceIn(0f,width-1f),py.coerceIn(0f,height-1f))
         }
-        val x=tip.x
-        val y=tip.y
         hasTip=true
-        c.drawRoundRect(bounds,6*d,6*d,pen)
-        if(progress>=1f) c.drawCircle(x,y,10*d,pen)
+        c.drawRoundRect(bounds,6*d,6*d,outline)
+        if(progress>=1f) c.drawCircle(tip.x,tip.y,10*d,outline)
         c.save()
-        c.translate(x,y)
+        c.translate(tip.x,tip.y)
         c.scale(if(end.x>width-22*d) -1f else 1f,if(end.y>height-25*d) -1f else 1f)
-        c.drawBitmap(sprite,-2*d,-2*d,filter)
+        c.translate(0f,2*d);c.drawPath(arrow,shadow);c.translate(0f,-2*d)
+        c.drawPath(arrow,fill)
+        c.drawPath(arrow,edge)
         c.restore()
         if(progress<1f) invalidate()
         else if(receipt!=null) postOnAnimation {

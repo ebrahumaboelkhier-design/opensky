@@ -44,14 +44,14 @@ if [[ ${1:-} == emulator ]]; then
     adb shell svc data disable
     suite=app.opensky.mobile.TrialTest,app.opensky.mobile.MotionDeviceTest
     if [[ -f app/src/androidTest/java/app/opensky/mobile/BaselineDeviceTest.kt ]]; then
-      suite=app.opensky.mobile.BaselineDeviceTest,$suite
+      suite=app.opensky.mobile.BaselineDeviceTest,app.opensky.mobile.MotionDeviceTest,app.opensky.mobile.ReverseCandidateTest,app.opensky.mobile.ReverseReferenceTest,app.opensky.mobile.TrialTest
     fi
     args+=("-Pandroid.testInstrumentationRunnerArguments.class=$suite")
   fi
   adb logcat -c
   # Stream just these synthetic counters so the baseline cannot roll out
   # of the device log buffer during the 30 launch trials.
-  adb logcat -s A04Stats:I A03Stats:I A01Trial:I >"$cache/stats" &
+  adb logcat -s A04Stats:I A03Stats:I A05Again:I A04Again:I A01Trial:I >"$cache/stats" &
   logger=$!
   trap 'kill "$logger" "$pid" 2>/dev/null || true; rm -rf "$cache"' EXIT
   "$gradle" --max-workers=2 "${args[@]}" -Pandroid.testInstrumentationRunnerArguments.emptyAvd=yes :app:connectedDebugAndroidTest || {
@@ -69,6 +69,8 @@ if [[ ${1:-} == emulator ]]; then
   show_motion A03Stats
   if [[ -f app/src/androidTest/java/app/opensky/mobile/BaselineDeviceTest.kt ]]; then
     show_motion A04Stats
+    show_motion A05Again
+    show_motion A04Again
   fi
   if [[ "$api" == 35 ]]; then exit 0; fi
   grep -E "A01Trial *: .*visible=" "$cache/stats" >"$cache/trials"

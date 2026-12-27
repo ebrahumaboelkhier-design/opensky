@@ -1789,5 +1789,5 @@ A05 adds an Arabic local check (فحص) for system thermal level, battery,
 headset presence and service connection. Open it again for a new snapshot.
 Manage optional control through the existing disclosure and Android settings.
 An interrupted recognition request discards its result. Screen off clears
-pending review and draft state. The pointer reuses a density-specific sprite
-and clips direct draws to the arc and target using elapsed time for progress.
+pending review and draft state. The pointer reuses vector paint styles
+and a mutable tip, with no new point objects during frame interpolation.
