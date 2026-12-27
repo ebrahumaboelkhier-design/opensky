@@ -492,3 +492,24 @@ preferences. The displayed conversation is transient. Android's external
 speech recognizer may use a remote service despite the offline preference.
 Review the transcript before launch. Use typing if speech should stay private.
 No custom network service, background recording or PC pairing is enabled.
+
+### Office fork · R10B and Android A02
+
+The pointer receipt carries a serial number. Accept only the current one
+from the overlay main frame. Stop, renderer loss, clear or timeout invalidate
+pending travel. Lookup may overlap travel. Authorization and input still go
+through the existing guard. A visual receipt alone never sends a click.
+Mouse position comparisons cannot detect every movement that returns to
+the starting point between samples. Keep the experiment off by default.
+
+A02 uses a manually enabled Android AccessibilityService. This permission
+allows Android to provide events and window content across applications.
+The service ignores events without a pending request. It inspects the
+chosen app locally for preview and confirmation. The request expires after
+30 seconds. A single-use confirmation is bound to the package, window, path,
+control identity, rotation, bounds and step. The final dispatch refreshes
+the node. The app never retries an uncertain result. A host app may change
+between checks or auto-save text. A matching accessibility event cannot
+prove the external operation succeeded. Use non-sensitive test apps only.
+Stop cancels pending input. Disable the service in Android settings to
+revoke access. No pairing, remote commands or automatic permission grants.

@@ -29,6 +29,18 @@ gave median first searches of 490.16 and 467.94 ms. The median of the
 three warm-search medians fell from 110.33 to 0.12 ms. Keep cold start,
 memory and real keystore costs separate from repeated word searches.
 
+### F04 R10B and Android A02 · device acceptance pending
+
+- [x] Opt-in desktop motion, reduced motion, cancellation and target checks.
+  [Reproduce renderer checks](PRODUCT.md#f04-r10b-and-android-a02).
+- [x] Single-step phone controls with explicit preview and confirmation.
+  [Run the debug fixture and device checks](android/README.md).
+- [ ] Repeat cases 01–15 on Windows and macOS, including physical takeover,
+  capture exclusion and mixed scales. Keep the switch off by default.
+- [ ] Check the service, overlay, keyboard and Back on two real phones.
+  Next work covers R10C voice stability and A03 mobile motion. Pairing
+  remains deferred until A05 and an isolated desktop receiver.
+
 ### F04 R10A and Android A01 · parallel development
 
 Start with the [unified plan in Arabic](docs/office/OpenSky_Unified_Plan_AR.md).
@@ -41,8 +53,7 @@ been validated. There is no remote control in A01.
 - [x] A01 debug build with local chat and recognition drafts. Unit tests for
   duplicate names and missing apps. See [build notes](android/README.md).
 - [ ] Physical device checks, actual speech quality and repeatable launch
-  measurements. In R10B resolve pointer takeover behavior before enabling
-  new motion. A02 should validate the target before A03 visual feedback.
+  measurements. Track the next device checks in the unified plan.
 
 ### F04 R9 — stabilization
 

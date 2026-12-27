@@ -1704,3 +1704,23 @@ and a disabled PC tab. A01 dispatches exact matches to exported launcher
 activities. A spoken result is a draft until submitted. No pairing is needed.
 
 See the [unified work and acceptance plan](docs/office/OpenSky_Unified_Plan_AR.md).
+
+## F04 R10B and Android A02
+
+On a Windows or macOS test account, run
+`npm start -- . --r10-test --smooth-pointer`. Omitting `--smooth-pointer`
+keeps the existing timing. Linux keeps its shared pointer. The experiment
+draws a curved path, follows reduced motion preferences and waits for visual
+arrival before asking for approval or sending input. A stationary target
+needs no extra travel. If a step pauses, check the target before asking again.
+
+With the app closed, exercise the renderer from a development checkout on
+a disposable desktop. Run `node scripts/start.js scripts/smoke-pointer.js`
+normally, with `--force-prefers-reduced-motion`, and separately with
+`--force-device-scale-factor=1.5 --check-scaling`. These use a temporary
+profile and send synthetic marks only. Acknowledgment times include IPC.
+
+A02 adds one optional local action after opening an app. See
+[Android controls](android/README.md#a02-optional-controls) for permission,
+selection, confirmation and cancellation. Use the test screen with synthetic
+data. The phone has a target outline. Animated motion is scheduled for A03.
