@@ -40,3 +40,13 @@ jobs:
           node scripts/bench-f04.js
           node scripts/bench-r10c.js
           node scripts/bench-vault.js
+          node scripts/bench-r10d.js 6
+          node scripts/bench-r10d.js 30
+          node scripts/bench-r10d.js 33
+      - name: P01 and R7 across isolated Electron restarts with Linux Secret Service
+        run: |
+          if ! command -v gnome-keyring-daemon >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install --no-install-recommends -y gnome-keyring libsecret-1-0
+          fi
+          bash scripts/r10d-keyring.sh

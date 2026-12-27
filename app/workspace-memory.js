@@ -122,8 +122,17 @@ function openMemory({ directory, safeStorage, enabled = false }) {
       throw Error("Invalid title");
     return seal(value.trim());
   }
+  const vault = require("./vault").vault({
+    db,
+    run,
+    all,
+    seal,
+    read,
+    atomic,
+    checkStorage,
+  });
   return {
-    ...require("./vault").vault({ db, run, all, seal, read, atomic }),
+    ...vault,
     preferences(workspace, chat) {
       head(workspace, chat);
       const [row] = all(
@@ -390,12 +399,22 @@ function openMemory({ directory, safeStorage, enabled = false }) {
       );
       return row ? decode(row) : null;
     },
-    deleteChat: (workspace, chat) =>
-      run("DELETE FROM chats WHERE workspace=? AND id=?", workspace, chat)
-        .changes,
-    deleteWorkspace: (workspace) =>
-      run("DELETE FROM workspaces WHERE id=?", workspace).changes,
-    close: () => db.close(),
+    deleteChat(workspace, chat) {
+      vault.clearIndex();
+      return run(
+        "DELETE FROM chats WHERE workspace=? AND id=?",
+        workspace,
+        chat,
+      ).changes;
+    },
+    deleteWorkspace(workspace) {
+      vault.clearIndex();
+      return run("DELETE FROM workspaces WHERE id=?", workspace).changes;
+    },
+    close() {
+      vault.clearIndex();
+      db.close();
+    },
   };
 }
 

@@ -60,12 +60,13 @@ async function localModel(model, request, signal) {
     });
   };
 }
-function vault({ db, run, all, read, seal, atomic }) {
+function vault({ db, run, all, read, seal, atomic, checkStorage }) {
   db.exec(`CREATE TABLE IF NOT EXISTS local_plans(chat TEXT REFERENCES chats ON DELETE CASCADE, slot TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY(chat,slot)) STRICT;
  CREATE TABLE IF NOT EXISTS workspace_skills(id TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces ON DELETE CASCADE, body BLOB NOT NULL) STRICT;
  CREATE INDEX IF NOT EXISTS skill_scope ON workspace_skills(workspace);
  CREATE TABLE IF NOT EXISTS vault_vectors(chat TEXT NOT NULL, revision INTEGER NOT NULL, model TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY(chat,revision,model), FOREIGN KEY(chat,revision) REFERENCES events(chat,revision) ON DELETE CASCADE) STRICT;`);
-  let index;
+  let index,
+    generation = 0;
   const knowledge = require("./knowledge").knowledge({
     db,
     all,
@@ -77,7 +78,12 @@ function vault({ db, run, all, read, seal, atomic }) {
   });
   return {
     ...knowledge,
+    retrieve(w, input) {
+      checkStorage();
+      return knowledge.retrieve(w, input);
+    },
     clearIndex() {
+      generation++;
       index = undefined;
       knowledge.clearKnowledge();
     },
@@ -112,6 +118,14 @@ function vault({ db, run, all, read, seal, atomic }) {
       );
     },
     async search(w, query, { model, request = fetch, signal, related }) {
+      const token = generation;
+      const stamp = all("PRAGMA data_version")[0].data_version;
+      function current() {
+        signal.throwIfAborted();
+        if (token !== generation) throw Error("Workspace changed");
+        checkStorage();
+      }
+      current();
       if (related) {
         if (!Number.isSafeInteger(related.revision))
           throw Error("Invalid source");
@@ -143,10 +157,18 @@ function vault({ db, run, all, read, seal, atomic }) {
       const [q] = await embed([query]);
       const terms = model ? null : new Map(q);
       const best = [];
-      const stamp = all("PRAGMA data_version")[0].data_version;
+      current();
       if (!model && (!index || index.w !== w || index.stamp !== stamp))
         index = { w, stamp, cursor: 0, terms: new Map(), size: 0 };
-      let sparse = !model && index.terms ? index : null;
+      const sparse = model ? null : index;
+      const order = new Map();
+      const rank = (a, b) => b.score - a.score || order.get(b) - order.get(a);
+      function offer(row, id) {
+        order.set(row, id);
+        best.push(row);
+        best.sort(rank);
+        if (best.length > 30) order.delete(best.pop());
+      }
       let cursor = sparse?.cursor || 0;
 
       const page =
@@ -154,7 +176,7 @@ function vault({ db, run, all, read, seal, atomic }) {
  FROM events e CROSS JOIN chats c ON c.id=e.chat LEFT JOIN vault_vectors v ON v.chat=e.chat AND v.revision=e.revision AND v.model=?
  WHERE c.workspace=? AND e.kind!='checkpoint' AND e.rowid>? ORDER BY e.rowid LIMIT 32`);
       while (true) {
-        signal.throwIfAborted();
+        current();
         const batch = page.all(key, w, cursor);
         if (!batch.length) break;
         cursor = batch.at(-1).cursor;
@@ -162,7 +184,7 @@ function vault({ db, run, all, read, seal, atomic }) {
         const texts = missing.map((r) => clean(read(r.body)).slice(0, 6000));
         const input = texts.filter((s) => s && s !== "[omitted]");
         const fresh = input.length ? await embed(input) : [];
-        signal.throwIfAborted();
+        current();
         if (missing.length)
           atomic(() => {
             for (const [i, r] of missing.entries()) {
@@ -181,11 +203,11 @@ function vault({ db, run, all, read, seal, atomic }) {
           });
         for (const r of batch) {
           const v = r.fresh || JSON.parse(read(r.vector));
-          if (sparse) {
-            if (sparse.size + v.length > 300000) {
-              sparse.terms = null;
-              return this.search(w, query, { signal, related });
-            }
+          // Retain the indexed prefix. Once full, scan only the suffix on
+          // subsequent searches. Concurrent readers may have populated a page.
+          if (sparse && r.cursor <= sparse.cursor) continue;
+          if (sparse && sparse.size + v.length > 300000) sparse.full = true;
+          if (sparse && !sparse.full) {
             for (const [word, x] of v) {
               if (!sparse.terms.has(word)) sparse.terms.set(word, []);
               sparse.terms.get(word).push([r.cursor, x]);
@@ -206,16 +228,17 @@ function vault({ db, run, all, read, seal, atomic }) {
             : v.reduce((s, [word, x]) => s + x * (terms.get(word) || 0), 0);
           if (score <= 0 || (best.length === 30 && score < best.at(-1).score))
             continue;
-          best.push({
-            chat: r.chat,
-            revision: r.revision,
-            created: r.created,
-            kind: r.kind,
-            text: read(r.body).slice(0, 280),
-            score,
-          });
-          best.sort((a, b) => b.score - a.score || b.created - a.created);
-          if (best.length > 30) best.pop();
+          offer(
+            {
+              chat: r.chat,
+              revision: r.revision,
+              created: r.created,
+              kind: r.kind,
+              text: read(r.body).slice(0, 280),
+              score,
+            },
+            r.cursor,
+          );
         }
         await yieldTurn();
       }
@@ -238,17 +261,22 @@ function vault({ db, run, all, read, seal, atomic }) {
             (r.chat === related?.chat && r.revision === related.revision)
           )
             continue;
-          best.push({
-            chat: r.chat,
-            revision: r.revision,
-            created: r.created,
-            kind: r.kind,
-            text: read(r.body).slice(0, 280),
-            score,
-          });
-          if (best.length === 30) break;
+          offer(
+            {
+              chat: r.chat,
+              revision: r.revision,
+              created: r.created,
+              kind: r.kind,
+              text: read(r.body).slice(0, 280),
+              score,
+            },
+            id,
+          );
         }
       }
+      current();
+      if (stamp !== all("PRAGMA data_version")[0].data_version)
+        throw Error("Workspace changed");
       return best;
     },
   };
