@@ -19,6 +19,8 @@ class ControlsService : AccessibilityService() {
     private val wm by lazy { getSystemService(WindowManager::class.java) }
     private val ticket=Ticket()
     private var request:Pair<String,Step>?=null
+    private var remaining=emptyList<Step>()
+    private var expectedWindow:Int?=null
     private var panel:View?=null
     private var border:SkyPointer?=null
     private val journey=Journey()
@@ -74,19 +76,22 @@ class ControlsService : AccessibilityService() {
         ticket.cancel()
         timer.removeCallbacksAndMessages(null)
         listOfNotNull(panel,border).forEach { runCatching { wm.removeViewImmediate(it) } }
-        request=null; panel=null; border=null; selected=null; pending=null
+        request=null; remaining=emptyList();expectedWindow=null;panel=null; border=null; selected=null; pending=null
     }
     private fun finish(message:String) {
         stop()
         Toast.makeText(this,message,Toast.LENGTH_SHORT).show()
     }
-    fun arm(pkg:String,step:Step,mode:Speed):Boolean {
+    fun arm(pkg:String,steps:List<Step>,mode:Speed):Boolean {
         stop()
+        if(steps.isEmpty() || !allowedChain(steps))return false
+        val step=steps.first()
         if (!unlocked() || pkg in setOf(packageName,"android","com.android.systemui","com.android.settings",
             "com.android.permissioncontroller","com.google.android.permissioncontroller",
             "com.android.packageinstaller","com.google.android.packageinstaller")) return false
         speed=if(android.animation.ValueAnimator.areAnimatorsEnabled()) mode else Speed.REDUCED
         journey.arm(SystemClock.elapsedRealtime())
+        remaining=steps.drop(1)
         request=pkg to step
         val id=generation
         timer.postDelayed({ if(id==generation) stop() },30000)
@@ -164,6 +169,7 @@ class ControlsService : AccessibilityService() {
     private fun scan(pkg:String,step:Step):List<Target> {
         if (!active()) return emptyList()
         val app=windows.filter { it.type==Window.TYPE_APPLICATION }.singleOrNull() ?: return emptyList()
+        if(expectedWindow!=null && expectedWindow!=app.id)return emptyList()
         if(!app.isActive || !app.isFocused || app.parent!=null) return emptyList()
         val root=rootInActiveWindow ?: return emptyList()
         if(root.windowId!=app.id || root.packageName?.toString()!=pkg) return emptyList()
@@ -184,7 +190,28 @@ class ControlsService : AccessibilityService() {
                     sent.node.refresh() && !sent.node.isPassword && sent.node.text?.toString()==step.draft
                 Action.BACK -> false
             }
-            if(matched) finish("تم رصد الاستجابة")
+            if(matched && remaining.isNotEmpty()) {
+                // Fresh UI and ticket for the next step. No action is sent
+                // from this event. Keep the original expiry across reviews.
+                if(!active() || !sent.node.refresh() || sent.node.windowId!=sent.key.window) {stop();return}
+                expectedWindow=sent.key.window
+                val next=remaining.first()
+                remaining=remaining.drop(1)
+                val id=++generation
+                ticket.cancel()
+                pending=null;selected=null
+                timer.removeCallbacksAndMessages(null)
+                border?.clearFlight()
+                runCatching {
+                    listOfNotNull(panel,border).forEach { wm.removeViewImmediate(it) }
+                    panel=null;border=null
+                    request=pkg to next
+                    val left=journey.remainingMs(SystemClock.elapsedRealtime())
+                    if(left<=0L || scan(pkg,next).size!=1){finish("راجع الشاشة. اتلغت الخطوات المتبقية.");return}
+                    timer.postDelayed({if(generation==id)stop()},left)
+                    showPanel(pkg,next)
+                }.onFailure {stop()}
+            } else if(matched) finish("تم رصد الاستجابة")
             else if(changed) finish("تغيّرت النافذة. راجع النتيجة.")
             return
         }
@@ -195,7 +222,7 @@ class ControlsService : AccessibilityService() {
         }
         if(event.eventType!=Event.TYPE_WINDOW_STATE_CHANGED || sourcePkg==packageName) return
         if(panel!=null) {
-            if(sourcePkg!=pkg || selected!=null) stop()
+            if(sourcePkg!=pkg || selected!=null || expectedWindow!=null) stop()
         } else if(sourcePkg==pkg) {
             runCatching { showPanel(pkg,step) }.onFailure { stop() }
         }

@@ -8,6 +8,7 @@ echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $cache/d
 unzip -q "$cache/dist.zip" -d "$cache"
 gradle="$cache/gradle-8.11.1/bin/gradle"
 "$gradle" --max-workers=2 :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+grep "A04 textVariation" app/build/test-results/testDebugUnitTest/TEST-app.opensky.mobile.PlanTest.xml
 if [[ ${1:-} == emulator ]]; then
   export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
   export ANDROID_AVD_HOME="$cache/avd"

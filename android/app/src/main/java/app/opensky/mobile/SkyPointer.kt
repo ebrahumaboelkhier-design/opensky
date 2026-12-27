@@ -40,6 +40,7 @@ class SkyPointer(context:Context): View(context) {
     private var speed=Speed.NORMAL
     private var initialized=false
     private var invalid:(()->Unit)?=null
+    private var lateNs=25_000_000.0
     private var offsetX=0
     private var offsetY=0
     init { importantForAccessibility=IMPORTANT_FOR_ACCESSIBILITY_NO; isClickable=false }
@@ -52,7 +53,8 @@ class SkyPointer(context:Context): View(context) {
         box=Rect(rect);speed=mode;invalid=failed;receipt=done
         moving=true;initialized=false;last=0;late=0;intervals=0;drawSpanNs=0
         started=SystemClock.elapsedRealtimeNanos()
-        postInvalidateOnAnimation()
+        lateNs=1_500_000_000.0/(display?.refreshRate?.takeIf { it>0 } ?: 60f)
+        invalidate()
     }
     override fun onDraw(c:Canvas) {
         if(!moving) return
@@ -77,7 +79,7 @@ class SkyPointer(context:Context): View(context) {
         }
         val progress=if(duration==0) 1f else ((now-started)/1e6f/duration).coerceIn(0f,1f)
         if(last>0){intervals++;drawSpanNs+=now-last}
-        if(last>0 && now-last>1_500_000_000.0/(display?.refreshRate?.takeIf { it>0 } ?: 60f)) late++
+        if(last>0 && now-last>lateNs) late++
         last=now
         val p=arc(origin,end,progress)
         val x=p.x.coerceIn(0f,width-1f)
@@ -94,7 +96,7 @@ class SkyPointer(context:Context): View(context) {
         pen.color=Color.rgb(41,176,255);c.drawPath(arrow,pen)
         pen.style=Paint.Style.STROKE;pen.strokeJoin=Paint.Join.ROUND
         pen.color=Color.WHITE;c.drawPath(arrow,pen);c.restore()
-        if(progress<1f) postInvalidateOnAnimation()
+        if(progress<1f) invalidate()
         else if(receipt!=null) postOnAnimation {
             if(serial!=id || !isAttachedToWindow) return@postOnAnimation
             val callback=receipt

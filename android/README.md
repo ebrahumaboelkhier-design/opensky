@@ -1,4 +1,4 @@
-# OpenSky A03 · phone only
+# OpenSky A04 · phone only
 
 Development ID `app.opensky.mobile.dev`. Open this directory as a Gradle project
 in Android Studio, with JDK 17, Gradle 8.11.1 and Android SDK 35. Min API 29.
@@ -67,3 +67,17 @@ per mode with RTL, zoom, keyboard, rotation, a new dialog, app switch, lock
 and service removal. Check the actual tip and touch passthrough. The emulator
 fixture measures View draw-to-receipt intervals including scheduling, not
 overlay service performance. Intervals above 1.5 refresh periods count as late.
+
+## A04 reviewed local commands
+
+Development build 0.4.0-a04. Try افتح الملفات وبعدين انزل ثم اضغط بحث or
+open Files then scroll down then back with a supported app or alias. Only
+scrolling may precede another step. Up to three actions share the original
+30 seconds and one app. Each needs fresh selection and confirmation. A matching
+scroll event offers another review, never an automatic input. Stop and return
+to chat to replace a pending plan. A correction before submission can replace
+the last step or the full request. Draft text following = stays literal.
+History is off by default. Opting in keeps 30 local request summaries with
+action categories only. Turning it off clears them. No audio or draft content
+is kept by this feature. Speech recognition still uses the system recognizer.
+The 30 text fixtures and their punctuation variants do not test real noise.

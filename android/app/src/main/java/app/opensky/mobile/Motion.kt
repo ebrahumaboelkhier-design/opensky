@@ -27,6 +27,7 @@ class Journey {
     private var destination:Match?=null
     private var landed=false
     fun arm(now:Long){cancel();since=now}
+    fun remainingMs(now:Long):Long=since?.let{if(now<it)0L else (30000L-(now-it)).coerceAtLeast(0L)} ?: 0L
     fun live(now:Long):Boolean = since?.let { now>=it && now-it<30000L } == true
     fun cancel(){since=null;destination=null;landed=false;serial++}
     fun start(target:Match):Long {

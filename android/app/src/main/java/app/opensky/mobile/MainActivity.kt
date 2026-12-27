@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private val prefs by lazy { getSharedPreferences("aliases", MODE_PRIVATE) }
+    private val history by lazy { getSharedPreferences("action_summaries", MODE_PRIVATE) }
     private val commands by lazy { Commands(assets.open("commands.tsv").bufferedReader().use { it.readLines() }) }
     @Suppress("DEPRECATION")
     private fun catalog(): List<Entry> =
@@ -56,6 +57,10 @@ class MainActivity : ComponentActivity() {
         var apps by remember { mutableStateOf<List<Entry>?>(null) }
         var speed by rememberSaveable { mutableStateOf(Speed.NORMAL) }
         var draft by remember { mutableStateOf("") }
+        var journal by remember { mutableStateOf(false) }
+        var keep by remember { mutableStateOf(history.getBoolean("enabled",false)) }
+        var summaries by remember { mutableStateOf(if(keep) history.getString("rows","").orEmpty().lines().filter{it.isNotBlank()} else emptyList()) }
+        var review by remember { mutableStateOf<PhonePlan?>(null) }
         var disclosure by remember { mutableStateOf(false) }
         var picker by remember { mutableStateOf(false) }
         var editing by remember { mutableStateOf<Entry?>(null) }
@@ -69,16 +74,20 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(version) {
             apps = withContext(Dispatchers.IO) { catalog() }
         }
-        fun launch(entry: Entry, step: Step?=null) {
+        fun launch(entry: Entry, steps: List<Step> = emptyList()) {
             choices = emptyList()
             val target = ComponentName.unflattenFromString(entry.id) ?: return
-            if(step!=null && ControlsService.current?.arm(target.packageName,step,speed)!=true) {
+            if(steps.isNotEmpty() && ControlsService.current?.arm(target.packageName,steps,speed)!=true) {
                 say("التطبيق غير مدعوم أو الخدمة غير مفعّلة")
                 return
             }
             try {
                 startActivity(Intent.makeMainActivity(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 say("طلبت فتح ${entry.label}")
+                if(keep){
+                    summaries=(listOf(summary(steps))+summaries).take(30)
+                    history.edit().putString("rows",summaries.joinToString("\n")).apply()
+                }
             } catch (_: RuntimeException) {
                 ControlsService.current?.stop()
                 say("تعذر فتح التطبيق. راجع تثبيته وصلاحياته.")
@@ -88,6 +97,7 @@ class MainActivity : ComponentActivity() {
         fun stop() {
             ControlsService.current?.stop()
             listening=false
+            review=null
             choices=emptyList()
             draft=""
             say("تم إلغاء الطلبات المعلقة")
@@ -96,21 +106,20 @@ class MainActivity : ComponentActivity() {
             val text=draft.trim()
             val list=apps ?: return
             if(text.isEmpty() || listening) return
-            val parts=text.split(Regex(" +(?:ثم|then) +",RegexOption.IGNORE_CASE))
-            val step=parts.getOrNull(1)?.let(::stepOf)
-            if(parts.size>1 && (parts.size!=2 || step==null)){
-                choices=emptyList()
-                say("خطوة واحدة فقط. جرّب افتح الملفات ثم انزل")
-                return
-            }
-            if(step!=null && ControlsService.current==null) {disclosure=true;return}
-            say(if(step?.action==Action.DRAFT) "مسودة محلية" else text,true)
-            draft=""
             choices=emptyList()
-            val result=commands.parse(parts.first(),list)
-            when(result.status) {
-                Status.OPEN -> launch(result.matches.single(),step)
-                Status.CHOOSE -> if(step!=null) say("اختر اسمًا مختصرًا فريدًا للتطبيق أولا") else {choices=result.matches; say("أي تطبيق تقصد؟")}
+            val plan=commands.plan(text,list)
+            if(plan==null){say("راجع الأمر. متاح لحد ٣ خطوات، والضغط والرجوع والكتابة في الآخر.");return}
+            if(plan.app.status==Status.STOP){stop();return}
+            if(plan.app.status==Status.OPEN && plan.steps.isNotEmpty() && ControlsService.current==null) {disclosure=true;return}
+            when(plan.app.status) {
+                Status.OPEN -> {
+                    val app=plan.app.matches.single()
+                    if(plan.steps.isNotEmpty() || plan.corrected){review=plan;return}
+                    say(text,true)
+                    draft=""
+                    launch(app)
+                }
+                Status.CHOOSE -> if(plan.steps.isNotEmpty() || plan.corrected) say("اختر اسمًا مختصرًا فريدًا للتطبيق أولا") else {choices=plan.app.matches; say("أي تطبيق تقصد؟")}
                 Status.MISSING -> say("مش لاقي التطبيق. اختار اسمه من قائمة التطبيقات.")
                 Status.STOP -> stop()
                 Status.UNKNOWN -> say("جرّب «افتح الحاسبة» أو «وقف»")
@@ -121,7 +130,8 @@ class MainActivity : ComponentActivity() {
                 listening=false
                 val words=response.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
                 if(response.resultCode==Activity.RESULT_OK && !words.isNullOrBlank()) {
-                    draft=words.take(160)
+                    if(words.length>320){draft="";say("الأمر طويل. اختصره وجرّب تاني.");return@rememberLauncherForActivityResult}
+                    draft=words
                     say("راجع الكلام واضغط تنفيذ")
                 } else say("لم يصل أمر صوتي. تقدر تكتب هنا.")
             }
@@ -140,8 +150,11 @@ class MainActivity : ComponentActivity() {
                 TextButton(onClick={disclosure=true}){ Text("تحكم") }
                 TextButton(onClick={picker=true},enabled=apps!=null){ Text("التطبيقات والأسماء المختصرة") }
                 }
+                Row {
                 TextButton(onClick={speed=Speed.entries[(speed.ordinal+1)%Speed.entries.size]}) {
                     Text("حركة المؤشر · ${speed.title}")
+                }
+                TextButton(onClick={journal=true},modifier=Modifier.testTag("history")){Text("السجل")}
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(),reverseLayout=true,verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     items(messages.asReversed()) { (user,msg) ->
@@ -153,9 +166,9 @@ class MainActivity : ComponentActivity() {
                     }
                     item { Text("اكتب «افتح الحاسبة» أو اختار اسم تطبيق. المحادثة مؤقتة.",color=Color(0xFFB4CEFA)) }
                 }
-                OutlinedTextField(draft,{draft=it.take(160); choices=emptyList()},Modifier.fillMaxWidth().testTag("command"),placeholder={Text("اكتب أمرًا")},maxLines=2)
+                OutlinedTextField(draft,{draft=it; choices=emptyList()},Modifier.fillMaxWidth().testTag("command"),placeholder={Text("اكتب أمرًا")},maxLines=2)
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Button(modifier=Modifier.testTag("submit"),onClick={submit()},enabled=apps!=null && draft.isNotBlank() && !listening){Text("تنفيذ")}
+                    Button(modifier=Modifier.testTag("submit"),onClick={submit()},enabled=apps!=null && draft.length<=320 && draft.isNotBlank() && !listening){Text("تنفيذ")}
                     OutlinedButton(enabled=!listening,onClick={
                         choices=emptyList()
                         listening=true
@@ -173,9 +186,39 @@ class MainActivity : ComponentActivity() {
                 Text("خدمة صوت النظام قد تستخدم الإنترنت. للإلغاء اضغط رجوع.",fontSize=12.sp)
             }
         }
+        review?.let { plan ->
+            val app=plan.app.matches.single()
+            AlertDialog(onDismissRequest={review=null},title={Text(if(plan.corrected)"راجع التصحيح" else "راجع الخطوات")},
+                text={Text((listOf("افتح "+app.label+" · "+app.id.substringBefore('/'))+plan.steps.map{it.describe()}).joinToString("\n"))},
+                confirmButton={TextButton(onClick={
+                    review=null
+                    say(summary(plan.steps),true)
+                    draft=""
+                    launch(app,plan.steps)
+                }){Text("فتح التطبيق")}},
+                dismissButton={Row {
+                    TextButton(onClick={review=null}){Text("تعديل")}
+                    TextButton(onClick={stop()},modifier=Modifier.testTag("reviewStop")){Text("إيقاف")}
+                }})
+        }
+        if(journal) AlertDialog(onDismissRequest={journal=false},title={Text("سجل الطلبات المحلي")},
+            text={Column {
+                Text("آخر ٣٠ طلبًا بنوع الخطوة فقط، بدون النص أو اسم التطبيق. السجل لا يثبت التنفيذ. إيقاف الحفظ يمسحه.")
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text("حفظ على الهاتف")
+                    Switch(checked=keep,modifier=Modifier.testTag("keep"),onCheckedChange={
+                        keep=it
+                        if(!it)summaries=emptyList()
+                        history.edit().clear().putBoolean("enabled",it).apply()
+                    })
+                }
+                LazyColumn(Modifier.heightIn(max=200.dp)){items(summaries){Text(it)}}
+            }},
+            confirmButton={TextButton(onClick={journal=false}){Text("رجوع")}},
+            dismissButton={TextButton(onClick={summaries=emptyList();history.edit().remove("rows").apply()}){Text("مسح السجل")}})
         if(disclosure) AlertDialog(onDismissRequest={disclosure=false},
             title={Text("تحكم اختياري في تطبيق واحد")},
-            text={Text("جرّب افتح الملفات ثم انزل، أو افتح الملفات ثم اضغط بحث. الخدمة تقدر تشوف عناصر الشاشة وتنفذ إجراء. عند طلب التحديد تفحص عناصر التطبيق المختار محليًا دون حفظها. انتظر وصول المؤشر وراجع الهدف قبل التأكيد. الإيقاف يلغي الطلب المعلق. لتفعيل الخدمة أو تعطيلها افتح إعدادات تسهيل الاستخدام. لا تدخل أسرارًا أو بيانات دفع.")},
+            text={Text("جرّب افتح الملفات وبعدين انزل ثم اضغط بحث. كل خطوة محتاجة تحديد وتأكيد منفصل. الخدمة تقدر تشوف عناصر الشاشة وتنفذ إجراء. عند طلب التحديد تفحص عناصر التطبيق المختار محليًا دون حفظها. انتظر وصول المؤشر وراجع الهدف قبل التأكيد. الإيقاف يلغي الطلب المعلق. لتفعيل الخدمة أو تعطيلها افتح إعدادات تسهيل الاستخدام. لا تدخل أسرارًا أو بيانات دفع.")},
             confirmButton={TextButton(onClick={
                 disclosure=false
                 runCatching {startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))}

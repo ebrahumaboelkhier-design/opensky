@@ -70,3 +70,23 @@ class ChatTest {
         assertTrue(device.wait(Until.hasObject(By.pkg("com.android.settings")),10000L))
     }
 }
+
+class PlanChatTest {
+    @get:Rule val ui=createAndroidComposeRule<MainActivity>()
+    @Test fun editAndStopBeforeLaunch(){
+        ui.onNodeWithTag("history").performClick()
+        ui.onNodeWithTag("keep").assertIsOff().performClick()
+        ui.onNodeWithTag("keep").assertIsOn().performClick()
+        ui.onNodeWithText("رجوع").performClick()
+        val command="افتح الحاسبة لا قصدي افتح الإعدادات"
+        ui.onNodeWithTag("command").performTextReplacement(command)
+        ui.waitUntil(10000L){ui.onAllNodes(hasTestTag("submit") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+        ui.onNodeWithTag("submit").performClick()
+        ui.onNodeWithText("راجع التصحيح").assertExists()
+        ui.onNodeWithText("تعديل").performClick()
+        ui.onNodeWithTag("command").assertTextContains(command)
+        ui.onNodeWithTag("submit").performClick()
+        ui.onNodeWithTag("reviewStop").performClick()
+        ui.onNodeWithTag("submit").assertIsNotEnabled()
+    }
+}
