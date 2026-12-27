@@ -2,7 +2,7 @@
 
 ## Office fork · fast interaction
 
-Branch `feature/fast-interaction` through F04 R10C and Android A03, compared with
+Branch `feature/fast-interaction` through F04 R10D and Android A04, compared with
 `main` at `987c88b`. The sections below this branch plan track upstream.
 Use [PRODUCT.md](PRODUCT.md) for switches and behavior and
 [SECURITY.md](SECURITY.md) for data handling. These features are opt-in.
@@ -29,6 +29,19 @@ gave median first searches of 490.16 and 467.94 ms. The median of the
 three warm-search medians fell from 110.33 to 0.12 ms. Keep cold start,
 memory and real keystore costs separate from repeated word searches.
 
+### F04 R10D and Android A04
+
+- [x] Retain a bounded prefix during overflow. Compare cold and repeated
+  searches, source IDs, CPU and process memory on the same datasets.
+- [x] Check locked reads, deleted sources, sharing revocation and provider
+  boundaries with generated histories. Keep field migration tests separate.
+- [x] Review local compound commands and corrections, opt into short action
+  summaries, and measure pointer frame intervals again.
+- [ ] Check physical lock and migration on supported desktop systems and
+  recognition of 30 mixed sentences in quiet and noise on two phones.
+- Next scope is R10E independent installation and A05 device compatibility.
+  Pairing still requires A05 and an isolated desktop receiver.
+
 ### F04 R10C and Android A03 · pending physical checks
 
 - [x] Test accented names, stale recovery, device changes, echo, late
@@ -39,7 +52,7 @@ memory and real keystore costs separate from repeated word searches.
   echo, locks, a Bluetooth disconnect, noise and a provider interruption.
 - [ ] Repeat 30 transitions per speed on each of two phones. Verify touch,
   zoom, RTL, keyboard, system bars, cancellation and frame timing.
-- Next development scope is R10D memory migration and A04 local commands.
+- R10D memory migration and A04 local commands follow this milestone.
   Track evidence in the [unified plan](docs/office/OpenSky_Unified_Plan_AR.md).
 
 ### F04 R10B and Android A02 · device acceptance pending

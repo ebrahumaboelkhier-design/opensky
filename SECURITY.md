@@ -532,3 +532,22 @@ does not perform input. A timeout, a stale receipt, lock, service removal,
 a missing target or a covered center prevents authorization. A second scan
 and a fresh node check still apply. Cancellation cannot undo sent input.
 Never use a synthetic drawing test as approval to control real applications.
+
+### Office fork · R10D and Android A04
+
+Cached retrieval and search check protected storage availability. Removing a
+chat or workspace purges the in-memory index and cached cards. A change of
+workspace invalidates outstanding searches. SQLite remains the source of
+truth. The CI keyring exercise is for generated fixtures only, in a temporary
+home and private D-Bus session. Never copy personal keyrings into CI.
+
+A04 keeps one package and the same 30 s expiry across up to three separately
+confirmed actions. Only an observed scroll can offer another review. The
+window must still match. Do not assume that an event proves the host app
+completed the task. Taps, drafts and Back must be terminal. Corrections
+are parsed before opening the target. Text after the draft delimiter is data.
+No new permission, microphone access path, remote receiver or sharing is added.
+The optional action_summaries preferences live in private app storage and
+contain the opt-in and up to 30 category strings. No app labels, raw requests,
+draft text or recordings are saved by this history. This does not change
+existing aliases, the OS speech recognizer or host-app autosave behavior.

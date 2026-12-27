@@ -1658,7 +1658,10 @@ Omni and Ollama flags still apply. With the microphone off, type `/chats`.
 
 R8 retains SQLite for encrypted storage. An in-process inverted index
 accelerates repeated word-vector searches, adding new events incrementally.
-At 300,000 term occurrences it falls back to a full scan for that workspace.
+R10D keeps up to 300,000 term occurrences from complete event vectors in
+memory. On overflow it scans the remaining rows for each query and merges
+scores from both sets, preferring newer row IDs on a tie. Workspace changes
+and source deletions invalidate cached state.
 Dense semantic searches remain exact scans. No Chroma service or second
 persistent store is required. A [Chroma deployment](https://docs.trychroma.com/docs/overview/introduction)
 remains a candidate for larger dense collections, pending a measured comparison
@@ -1749,3 +1752,24 @@ On Android, tap حركة المؤشر to cycle normal, fast and reduced motion b
 issuing a request. Tap تحديد, wait for the tip, inspect the outline, then
 confirm or stop. A receipt enables review only. No PC link or new permission.
 See [phone acceptance](android/README.md#a03-local-pointer).
+
+## F04 R10D and Android A04
+
+Use `node scripts/bench-r10d.js 6`, then 30 and 33 for 10,000 generated
+events at 60k, 300k and 330k postings. This uses mock storage and checks
+the source of each hit. CI separately opens protected synthetic P01 and R7
+data with the Linux keyring across restarts. Do not point the fixture at
+an existing profile. Provider and destination checks remain in force.
+
+Android 0.4.0-a04 recognizes requests such as "افتح الملفات وبعدين انزل ثم
+اضغط بحث" when an app and the named controls match. "open Files then scroll
+down لا قصدي اطلع" replaces the last step before dispatch. Check the app and
+the proposed actions in chat. Edit or stop there, or open the app and review
+each step individually. Only a scroll may precede another review. No new
+step is sent automatically. Once inside the target app, stop pending work
+and submit a fresh corrected request from chat. Already sent actions cannot
+be undone. An overlong speech result is rejected instead of executing a prefix.
+
+Open السجل to opt into local action categories for the last 30 requests.
+Clear summaries with مسح السجل or disable saving to clear and stop retention.
+These entries describe launch requests and do not verify outcomes.
